@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { extractRightmoveListing } from "../lib/extractors/rightmove";
 import { setDismissed } from "../lib/cache";
 import type {
+  AnalyseErrorKind,
   AnalyseMessage,
   AnalyseResponse,
   ExtensionComparable,
@@ -9,6 +10,36 @@ import type {
 } from "../lib/types";
 
 type Phase = "loading" | "success" | "error";
+
+type Failure = { kind: AnalyseErrorKind; error: string };
+
+/** What the bar says, and whether it offers a way forward.
+ *
+ *  ⚠ RETRY IS NOT DECORATION. It appears only where pressing it could
+ *  plausibly produce a different answer. The bar used to render one
+ *  undifferentiated "Couldn't analyse this listing · Retry" for every
+ *  failure — including a rental listing we had read perfectly, a rate limit
+ *  that retrying makes worse, and a missing build key no buyer can fix. A
+ *  button that cannot work is worse than no button: it tells someone the
+ *  problem is theirs to solve.
+ *
+ *  `unavailable` gets no retry either. We reached the server, it ran the full
+ *  parse, and it could not read the listing. Pressing again buys the same
+ *  answer and another parse. */
+const FAILURE_COPY: Record<
+  AnalyseErrorKind,
+  { text: string; retry: boolean }
+> = {
+  extract_failed: { text: "Couldn’t read this listing", retry: true },
+  // Terminal, and the only kind whose sentence comes from the server rather
+  // than this table — see the error branch below.
+  not_a_sale: { text: "", retry: false },
+  unavailable: { text: "Couldn’t analyse this listing yet", retry: false },
+  rate_limited: { text: "Too many checks just now — try again shortly", retry: false },
+  config: { text: "Hauscope is unavailable right now", retry: false },
+  server: { text: "Something went wrong at our end", retry: true },
+  offline: { text: "Couldn’t reach Hauscope", retry: true },
+};
 
 type PanelProps = {
   listingId: string;
@@ -41,6 +72,7 @@ const BAR =
 export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelProps) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [data, setData] = useState<ExtensionSummary | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [retryToken, setRetryToken] = useState(0);
 
@@ -50,11 +82,13 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
     (async () => {
       setPhase("loading");
       setData(null);
+      setFailure(null);
       try {
         // Synchronous since the postcodes.io round-trip was removed — there
         // is no longer anything to await before the message goes out.
         const extracted = extractRightmoveListing();
         if (!extracted) {
+          setFailure({ kind: "extract_failed", error: "extractor returned null" });
           setPhase("error");
           return;
         }
@@ -67,10 +101,21 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
           setData(response.data);
           setPhase("success");
         } else {
+          // No response at all means nothing was listening — the service
+          // worker is gone or the extension was reloaded under us.
+          setFailure(
+            response ?? { kind: "offline", error: "no response from background" },
+          );
           setPhase("error");
         }
-      } catch {
-        if (!cancelled) setPhase("error");
+      } catch (err) {
+        if (!cancelled) {
+          setFailure({
+            kind: "offline",
+            error: err instanceof Error ? err.message : "send failed",
+          });
+          setPhase("error");
+        }
       }
     })();
 
@@ -126,20 +171,35 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
 
   // ─── Error ──────────────────────────────────────────────────────────
   if (phase === "error" || !data) {
+    const kind = failure?.kind ?? "extract_failed";
+    const copy = FAILURE_COPY[kind];
+    // A letting is the one case where the SERVER's sentence is the right
+    // thing to print: RENTAL_REFUSAL_MESSAGE is buyer copy the main app
+    // already wrote, and rewording it here would put two versions of one
+    // refusal in front of people. Every other kind's message is a diagnostic
+    // built for us — provider names, missing fields, paths tried — and is
+    // never rendered.
+    const text =
+      kind === "not_a_sale" && failure?.error ? failure.error : copy.text;
     return (
       <div className={BAR}>
         <Brand />
         <Divider />
-        <span className="hsc-text-[11px] hsc-uppercase hsc-tracking-[0.12em] hsc-text-cream/70">
-          Couldn’t analyse this listing
-        </span>
-        <button
-          type="button"
-          onClick={() => setRetryToken((n) => n + 1)}
-          className="hsc-text-[11px] hsc-font-medium hsc-text-mint hover:hsc-underline"
+        <span
+          className="hsc-min-w-0 hsc-truncate hsc-text-[11px] hsc-uppercase hsc-tracking-[0.12em] hsc-text-cream/70"
+          title={text}
         >
-          Retry
-        </button>
+          {text}
+        </span>
+        {copy.retry && (
+          <button
+            type="button"
+            onClick={() => setRetryToken((n) => n + 1)}
+            className="hsc-shrink-0 hsc-text-[11px] hsc-font-medium hsc-text-mint hover:hsc-underline"
+          >
+            Retry
+          </button>
+        )}
         <button
           type="button"
           onClick={() => updateCollapsed(true)}

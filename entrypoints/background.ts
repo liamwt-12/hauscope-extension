@@ -1,10 +1,11 @@
 import { defineBackground } from "wxt/sandbox";
-import { analyseListing } from "../lib/api";
+import { analyseListing, AnalyseApiError, AnalyseConfigError } from "../lib/api";
 import { cacheGet, cacheSet } from "../lib/cache";
 import type {
   AnalyseMessage,
   AnalyseResponse,
   AnalyseRequest,
+  AnalyseErrorKind,
 } from "../lib/types";
 
 /** Background service worker.
@@ -42,7 +43,30 @@ async function handleAnalyse(payload: AnalyseRequest): Promise<AnalyseResponse> 
     await cacheSet(payload.listingId, data).catch(() => {});
     return { ok: true, data };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Analyse failed";
-    return { ok: false, error: message };
+    return { ok: false, ...classify(err) };
   }
+}
+
+/** Turn a thrown error into the kind the panel branches on.
+ *
+ *  Everything here is decided in the service worker rather than the panel so
+ *  there is ONE place that knows what an HTTP status means, and the panel is
+ *  left deciding only what to say. */
+function classify(err: unknown): { kind: AnalyseErrorKind; error: string } {
+  const error = err instanceof Error ? err.message : "Analyse failed";
+
+  if (err instanceof AnalyseConfigError) return { kind: "config", error };
+
+  if (err instanceof AnalyseApiError) {
+    // A letting is a refusal, not a failure — the server read it correctly.
+    if (err.category === "rental_listing") return { kind: "not_a_sale", error };
+    if (err.status === 429) return { kind: "rate_limited", error };
+    if (err.status === 401 || err.status === 403) return { kind: "config", error };
+    if (err.status === 422) return { kind: "unavailable", error };
+    if (err.status >= 500) return { kind: "server", error };
+    return { kind: "unavailable", error };
+  }
+
+  // fetch() itself rejected — no response, so no status to reason from.
+  return { kind: "offline", error };
 }

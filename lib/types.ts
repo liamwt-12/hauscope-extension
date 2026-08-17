@@ -73,8 +73,40 @@ export type ExtensionSummary = {
   source: Source;
 };
 
+/** Why an analyse failed, in terms the panel can act on.
+ *
+ *  The point of the distinction is the ACTION, not the taxonomy: a Retry
+ *  button is only honest for the kinds where trying again could plausibly
+ *  produce a different answer. Offering it for a rental listing, a bad build
+ *  key or a rate limit tells the buyer to keep pressing a button that cannot
+ *  work — which is what a single undifferentiated error state did. */
+export type AnalyseErrorKind =
+  /** We could not read the listing off the page. An SPA navigation mid-read
+   *  or a markup change; trying again can genuinely help. */
+  | "extract_failed"
+  /** The server read the listing perfectly and it is not a sale. Terminal,
+   *  and `message` is a sentence the main app wrote for buyers. */
+  | "not_a_sale"
+  /** The server could not extract it. Terminal for this attempt; `message`
+   *  is a diagnostic and must not be shown. */
+  | "unavailable"
+  /** 429. Trying again immediately makes it worse. */
+  | "rate_limited"
+  /** 401/403/500-with-no-key — a build or deployment fault, not a listing
+   *  fault. A buyer pressing Retry cannot fix it. */
+  | "config"
+  /** 5xx. Ours, and transient often enough to be worth another go. */
+  | "server"
+  /** The fetch never completed. */
+  | "offline";
+
 /** Messages exchanged between content script and background. */
 export type AnalyseMessage = { type: "ANALYSE"; payload: AnalyseRequest };
 export type AnalyseResponse =
   | { ok: true; data: ExtensionSummary }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      kind: AnalyseErrorKind;
+      /** Diagnostic detail. Only ever rendered when kind is "not_a_sale". */
+      error: string;
+    };
