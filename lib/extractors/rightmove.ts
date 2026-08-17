@@ -24,31 +24,31 @@ export function getRightmoveListingId(url: string): string | null {
  *  Falls back to DOM scraping when the model is absent, unparseable, or
  *  belongs to a different listing (a stale model left in the DOM after
  *  an SPA navigation). The fallback can't supply listingDate. */
-export async function extractRightmoveListing(): Promise<AnalyseRequest | null> {
+export function extractRightmoveListing(): AnalyseRequest | null {
   const url = window.location.href;
   const listingId = getRightmoveListingId(url);
   if (!listingId) return null;
 
   const fromModel = extractFromPageModel(listingId);
-  if (fromModel) {
-    const postcode = await resolveFullPostcode(
-      fromModel.postcodeCandidate,
-      fromModel.address,
-    );
-    if (fromModel.price && fromModel.address && postcode) {
-      return {
-        source: "rightmove",
-        listingId,
-        url,
-        price: fromModel.price,
-        address: fromModel.address,
-        postcode,
-        bedrooms: fromModel.bedrooms ?? 0,
-        propertyType: fromModel.propertyType,
-        listingDate: fromModel.listingDate,
-        agent: fromModel.agent,
-      };
-    }
+  // ⚠ THE POSTCODE NO LONGER GATES THIS. It used to: a listing whose page
+  // model carried no postcode fell through to the DOM scrape, and if that
+  // found none either the panel showed "Couldn't analyse this listing" —
+  // for want of a field the server re-derives itself and has never read.
+  // Price and address still gate, because those are the two the request is
+  // meaningless without.
+  if (fromModel && fromModel.price && fromModel.address) {
+    return {
+      source: "rightmove",
+      listingId,
+      url,
+      price: fromModel.price,
+      address: fromModel.address,
+      postcode: fromModel.postcode,
+      bedrooms: fromModel.bedrooms ?? 0,
+      propertyType: fromModel.propertyType,
+      listingDate: fromModel.listingDate,
+      agent: fromModel.agent,
+    };
   }
 
   return extractFromDom(listingId, url);
@@ -69,9 +69,11 @@ const PAGE_MODEL_MARKER_RE = /window\.(?:__)?PAGE_MODEL\s*=/;
 type PageModelFields = {
   price: number | null;
   address: string | null;
-  /** Full postcode ("EN6 1PW"), bare outcode ("EN6"), or null — the
-   *  caller resolves it to a full postcode the server will accept. */
-  postcodeCandidate: string | null;
+  /** Full postcode ("EN6 1PW") when Rightmove's address object carries both
+   *  halves, the bare outward code ("EN6") when it carries only that, and
+   *  undefined when it carries neither. Sent to the server exactly as it is
+   *  found — see the note on the removed postcode-resolution block below. */
+  postcode?: string;
   bedrooms: number | null;
   propertyType: string;
   listingDate?: string;
@@ -100,10 +102,13 @@ function extractFromPageModel(listingId: string): PageModelFields | null {
 
   // Rightmove ships the postcode split into outcode + incode on the
   // address object (displayAddress usually omits it). Combine when both
-  // ship; fall back to the bare outcode otherwise.
+  // ship; send the bare outcode otherwise; send nothing when neither is
+  // there. Never expanded, never guessed — see below.
   const outcode = firstString(addressObj?.outcode);
   const incode = firstString(addressObj?.incode);
-  const postcodeCandidate = outcode && incode ? `${outcode} ${incode}` : outcode;
+  const postcode =
+    (outcode && incode ? `${outcode} ${incode}` : outcode)?.toUpperCase() ??
+    undefined;
 
   const bedrooms = parseBedrooms(propertyData.bedrooms);
   const propertyType =
@@ -127,7 +132,7 @@ function extractFromPageModel(listingId: string): PageModelFields | null {
   return {
     price,
     address,
-    postcodeCandidate,
+    postcode,
     bedrooms,
     propertyType,
     listingDate: firstListedDate,
@@ -382,23 +387,25 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
 
 // ─── DOM fallback ─────────────────────────────────────────────────────
 //
-// Used when PAGE_MODEL is unavailable or stale. Scrapes the rendered
-// page. Cannot supply listingDate, so the server's days-on-market falls
-// back — but price/address/postcode still come through.
+// Used when PAGE_MODEL is unavailable or stale. Scrapes the rendered page.
+// Cannot supply listingDate, so the server's days-on-market falls back.
+//
+// ⚠ IT SENDS NO POSTCODE, DELIBERATELY. The only postcode available on this
+// path is whatever postcode-shaped string appears first in the rendered
+// text, and on a Rightmove listing that is frequently the agent's office
+// rather than the property. A precise wrong answer is worse than none: the
+// server re-parses the listing itself, so the absence costs nothing, while
+// the guess would be indistinguishable from a real value to anything that
+// later reads the field.
 
-async function extractFromDom(
-  listingId: string,
-  url: string,
-): Promise<AnalyseRequest | null> {
+function extractFromDom(listingId: string, url: string): AnalyseRequest | null {
   const price = findAskingPrice();
   const address = (document.querySelector("h1")?.textContent ?? "").trim();
   const bedrooms = findBedrooms();
   const propertyType = findPropertyType();
-  const postcode = await resolvePostcode(address);
 
   if (!price) return null;
   if (!address) return null;
-  if (!postcode) return null;
 
   return {
     source: "rightmove",
@@ -406,7 +413,6 @@ async function extractFromDom(
     url,
     price,
     address,
-    postcode,
     bedrooms: bedrooms ?? 0,
     propertyType,
   };
@@ -463,72 +469,29 @@ function findPropertyType(): string {
   return m ? m[1] : "";
 }
 
-// ─── Postcode resolution ──────────────────────────────────────────────
-
-const FULL_POSTCODE_RE = /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i;
-const OUTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?$/i;
-
-/** Resolve a PAGE_MODEL postcode candidate to a full postcode the
- *  server's POSTCODE_RE will accept. Full postcode → normalise; bare
- *  outcode → expand via postcodes.io; nothing usable → fall back to the
- *  address/innerText scan. */
-async function resolveFullPostcode(
-  candidate: string | null,
-  address: string | null,
-): Promise<string | null> {
-  if (candidate) {
-    const upper = candidate.toUpperCase().replace(/\s+/g, " ").trim();
-    const full = upper.match(FULL_POSTCODE_RE);
-    if (full) {
-      const pc = full[1].toUpperCase().replace(/\s+/g, " ");
-      return pc.includes(" ") ? pc : pc.replace(/(.+)(\d[A-Z]{2})$/, "$1 $2");
-    }
-    if (OUTCODE_RE.test(upper)) {
-      const expanded = await outcodeToFullPostcode(upper);
-      if (expanded) return expanded;
-    }
-  }
-  return resolvePostcode(address ?? "");
-}
-
-async function resolvePostcode(address: string): Promise<string | null> {
-  const text = document.body?.innerText ?? "";
-  const fullMatch = text.match(FULL_POSTCODE_RE);
-  if (fullMatch) {
-    const upper = fullMatch[1].toUpperCase().replace(/\s+/g, " ");
-    return upper.includes(" ")
-      ? upper
-      : upper.replace(/(.+)(\d[A-Z]{2})$/, "$1 $2");
-  }
-
-  const outcode = outcodeFromAddress(address);
-  if (!outcode) return null;
-  return outcodeToFullPostcode(outcode);
-}
-
-function outcodeFromAddress(address: string): string | null {
-  const segments = address
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  // Scan back-to-front — the outcode, when present, sits at the tail.
-  for (let i = segments.length - 1; i >= 0; i--) {
-    if (OUTCODE_RE.test(segments[i])) return segments[i].toUpperCase();
-  }
-  return null;
-}
-
-async function outcodeToFullPostcode(outcode: string): Promise<string | null> {
-  const url = `https://api.postcodes.io/postcodes?q=${encodeURIComponent(outcode)}&limit=1`;
-  try {
-    const resp = await fetch(url);
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as {
-      result?: Array<{ postcode?: string }> | null;
-    };
-    const pc = data.result?.[0]?.postcode;
-    return pc ? pc.toUpperCase() : null;
-  } catch {
-    return null;
-  }
-}
+// ─── Postcode resolution — REMOVED 17 August 2026 ─────────────────────
+//
+// This block held four functions and one network call, and every one of them
+// existed to manufacture a precision we did not have.
+//
+// `outcodeToFullPostcode` asked api.postcodes.io for "EN6" and took the first
+// full postcode it returned. That is a real postcode belonging to a real
+// property somewhere in the district — just not this one. It was then sent as
+// this listing's `postcode`, typographically indistinguishable from a value
+// Rightmove had actually given us.
+//
+// `resolvePostcode` scanned `document.body.innerText` for anything
+// postcode-shaped when that failed. On a Rightmove listing the first match is
+// frequently the agent's office.
+//
+// Both were driven by the server's POSTCODE_RE demanding a FULL postcode for a
+// field the route has never read. The regex now accepts a bare outcode and the
+// field is optional, so the honest answer fits: outcode + incode when
+// Rightmove ships both, the outcode alone when it ships one, nothing when it
+// ships neither.
+//
+// Deleting the fetch also removes an undeclared third-party dependency —
+// api.postcodes.io was never in host_permissions — from the critical path of
+// every listing view, along with its lack of a timeout.
+//
+// See docs/extension-audit.md §2.3 and §5.2 in the main repo.

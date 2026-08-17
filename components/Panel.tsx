@@ -51,8 +51,9 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
       setPhase("loading");
       setData(null);
       try {
-        const extracted = await extractRightmoveListing();
-        if (cancelled) return;
+        // Synchronous since the postcodes.io round-trip was removed — there
+        // is no longer anything to await before the message goes out.
+        const extracted = extractRightmoveListing();
         if (!extracted) {
           setPhase("error");
           return;

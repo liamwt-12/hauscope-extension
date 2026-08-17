@@ -18,7 +18,12 @@ export type AnalyseRequest = {
   url: string;
   price: number;
   address: string;
-  postcode: string;
+  /** Full postcode when Rightmove's page model carries outcode AND incode,
+   *  the bare outcode when it carries only that, absent when it carries
+   *  neither — and absent on the DOM-scrape path, which has no honest source
+   *  for one. Never expanded and never scraped out of the rendered page: the
+   *  server accepts an outcode and re-derives the rest itself. */
+  postcode?: string;
   bedrooms: number;
   propertyType: string;
   listingDate?: string;
