@@ -40,6 +40,14 @@ export type ExtensionSummary = {
   suggestedOfferFormatted: string;
   comparablesCount: number;
   daysOnMarket: number | null;
+  /** Did the listing actually tell us when it first appeared?
+   *
+   *  The server's parse falls back to a constant 45 days when it did not, and
+   *  the main app treats an ungated duration as a wrong statement rather than
+   *  a rough one. Optional here on purpose: a build newer than the deployed
+   *  server would otherwise read `undefined` as if it meant something. Absent
+   *  is treated as false — silence is the failure mode. */
+  daysOnMarketKnown?: boolean;
   source: Source;
 };
 

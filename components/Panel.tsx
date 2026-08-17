@@ -201,9 +201,14 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
   );
 }
 
+/** The stats line. Duration is gated on PROVENANCE, not on the number being
+ *  present: when the listing carried no first-listed date the server's parse
+ *  falls back to a constant 45, and stating that as "45 days" is a wrong
+ *  statement rather than an approximate one. The report omits its own
+ *  "Listed N days" line on the same flag. Absent flag = unknown = say nothing. */
 function statsLine(data: ExtensionSummary): string {
   const parts = [`${data.comparablesCount} comps`];
-  if (data.daysOnMarket != null && data.daysOnMarket > 0) {
+  if (data.daysOnMarketKnown === true && data.daysOnMarket != null && data.daysOnMarket > 0) {
     parts.push(`${data.daysOnMarket} days`);
   }
   parts.push(`${data.verdict.confidence} confidence`);
