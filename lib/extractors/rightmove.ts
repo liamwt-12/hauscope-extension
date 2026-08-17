@@ -61,10 +61,32 @@ export function extractRightmoveListing(): AnalyseRequest | null {
 // listingUpdateReason parser must match the server so both surfaces
 // derive the same firstListedDate from the same payload.
 
-// Matches the current double-underscore global and the legacy
-// single-underscore one, with or without surrounding whitespace
-// (minified inline scripts may drop the spaces the server HTML keeps).
-const PAGE_MODEL_MARKER_RE = /window\.(?:__)?PAGE_MODEL\s*=/;
+// The current double-underscore global and the legacy single-underscore one,
+// with or without surrounding whitespace (minified inline scripts may drop
+// the spaces the server HTML keeps).
+//
+// ⚠ ORDER IS SIGNIFICANT and mirrors the main app exactly: the
+// double-underscore marker is tried FIRST across the whole text, so a page
+// carrying both still resolves to the modern one regardless of which appears
+// earlier in the document.
+const PAGE_MODEL_MARKERS = [
+  /window\.__PAGE_MODEL\s*=/,
+  /window\.PAGE_MODEL\s*=/,
+] as const;
+
+/** First marker match, preferring `__PAGE_MODEL`. Returns the index just past
+ *  the `=` so the caller can slice straight into the JSON value. */
+function findPageModelAssignment(text: string): number | null {
+  for (const re of PAGE_MODEL_MARKERS) {
+    const m = re.exec(text);
+    if (m) return m.index + m[0].length;
+  }
+  return null;
+}
+
+function containsPageModel(text: string): boolean {
+  return PAGE_MODEL_MARKERS.some((re) => re.test(text));
+}
 
 type PageModelFields = {
   price: number | null;
@@ -149,9 +171,9 @@ function readPropertyData(): Record<string, unknown> | null {
   const text = readPageModelScript();
   if (!text) return null;
 
-  const marker = PAGE_MODEL_MARKER_RE.exec(text);
-  if (!marker) return null;
-  const after = text.slice(marker.index + marker[0].length);
+  const assignmentEnd = findPageModelAssignment(text);
+  if (assignmentEnd === null) return null;
+  const after = text.slice(assignmentEnd);
   const end = findJsonValueEnd(after);
   if (end === -1) return null;
   const raw = after.slice(0, end).trim();
@@ -159,13 +181,25 @@ function readPropertyData(): Record<string, unknown> | null {
   let unflattened: unknown = null;
   try {
     const envelope = JSON.parse(raw) as unknown;
-    // New shape: {"data":"[<flatted array json>]","encoding":"on"}.
-    // Old shape: the parsed JSON is already the model object/array.
+    // Three shapes, and all three must be handled the way the main app
+    // handles them (lib/property/rightmove-provider.ts):
+    //   {"data":"[<flatted array json>]"}  — data as a JSON STRING
+    //   {"data":[<flatted array>]}         — data already parsed as an ARRAY
+    //   {...}                              — legacy: the envelope IS the model
     if (envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
       const dataField = (envelope as Record<string, unknown>).data;
       if (typeof dataField === "string") {
         const arr = JSON.parse(dataField);
         if (Array.isArray(arr)) unflattened = unflatten(arr);
+      } else if (Array.isArray(dataField)) {
+        // ⚠ THIS BRANCH WAS MISSING, and its absence was silent. An
+        // already-parsed data array fell into the legacy `else` below, which
+        // set unflattened to the ENVELOPE — so propertyData resolved to
+        // {data:[…],encoding:"on"}, every field read off it came back null,
+        // the price/address guard failed, and the extractor fell through to
+        // DOM scraping. The cost of that fallthrough is listingDate, which
+        // is the one field this entire PAGE_MODEL path exists to obtain.
+        unflattened = unflatten(dataField);
       } else {
         unflattened = envelope; // legacy: envelope is the model
       }
@@ -187,7 +221,7 @@ function readPageModelScript(): string | null {
   const scripts = document.querySelectorAll("script");
   for (const s of scripts) {
     const text = s.textContent ?? "";
-    if (PAGE_MODEL_MARKER_RE.test(text)) return text;
+    if (containsPageModel(text)) return text;
   }
   return null;
 }
