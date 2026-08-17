@@ -25,6 +25,19 @@ export type AnalyseRequest = {
   agent?: { name: string; branchName: string };
 };
 
+/** One comparable sale, as the server sends it. Every string is pre-formatted
+ *  by the main app so the bar prints character-for-character what the report
+ *  prints — the extension does no money or date formatting of its own. */
+export type ExtensionComparable = {
+  address: string;
+  /** "£412,000" */
+  soldPrice: string;
+  /** "Jan 2026", or null when the source date would not parse. */
+  soldDate: string | null;
+  /** "0.2 miles" */
+  distance: string;
+};
+
 export type ExtensionSummary = {
   reportId: string;
   reportUrl: string;
@@ -48,6 +61,10 @@ export type ExtensionSummary = {
    *  server would otherwise read `undefined` as if it meant something. Absent
    *  is treated as false — silence is the failure mode. */
   daysOnMarketKnown?: boolean;
+  /** Up to three of the sales the valuation actually used. Optional so a build
+   *  newer than the deployed server, or a summary cached before the field
+   *  shipped, renders no strip rather than crashing on undefined. */
+  comparables?: ExtensionComparable[];
   source: Source;
 };
 

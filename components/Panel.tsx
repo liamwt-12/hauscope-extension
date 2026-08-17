@@ -4,6 +4,7 @@ import { setDismissed } from "../lib/cache";
 import type {
   AnalyseMessage,
   AnalyseResponse,
+  ExtensionComparable,
   ExtensionSummary,
 } from "../lib/types";
 
@@ -169,13 +170,15 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
         </span>
       </div>
 
-      <Divider className="max-[899px]:hsc-hidden" />
-      <span className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-text-cream max-[899px]:hsc-hidden">
+      <Comparables items={data.comparables} />
+
+      <Divider className="max-[1199px]:hsc-hidden" />
+      <span className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-text-cream max-[1199px]:hsc-hidden">
         Offer {data.suggestedOfferFormatted}
       </span>
 
-      <Divider className="max-[899px]:hsc-hidden" />
-      <span className="hsc-whitespace-nowrap hsc-text-[11px] hsc-text-cream/50 max-[899px]:hsc-hidden">
+      <Divider className="max-[1199px]:hsc-hidden" />
+      <span className="hsc-whitespace-nowrap hsc-text-[11px] hsc-text-cream/50 max-[1199px]:hsc-hidden">
         {statsLine(data)}
       </span>
 
@@ -213,6 +216,57 @@ function statsLine(data: ExtensionSummary): string {
   }
   parts.push(`${data.verdict.confidence} confidence`);
   return parts.join(" · ");
+}
+
+/** THE EVIDENCE STRIP — the reason to trust the number to its left.
+ *
+ *  Three real sold prices, in the order the valuation engine produced them.
+ *  Not re-sorted and not filtered: a flattering three picked out of eight
+ *  would be a selection wearing evidence's clothes.
+ *
+ *  ON THE LABEL. It is "Comparable sales" — the report's own term — and that
+ *  is deliberate on two counts. It makes no claim about locality, which
+ *  matters because the report flags any comparable beyond 0.5 miles as
+ *  "wider area" and a strip reading "Sold nearby" would quietly make the
+ *  claim that flag exists to qualify. And it cannot be misread as the subject
+ *  property having sold, which "Sold £412,000" beside a live listing very
+ *  easily could.
+ *
+ *  Address, month and distance ride in the title attribute rather than the
+ *  bar, where there is no room for them. Renders nothing at all when the
+ *  valuation had no comparables — Scotland runs on a regional index and has
+ *  none, and an empty label would advertise an absence. */
+function Comparables({ items }: { items?: ExtensionComparable[] }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <>
+      <Divider className="max-[899px]:hsc-hidden" />
+      <div className="hsc-flex hsc-items-baseline hsc-gap-2 max-[899px]:hsc-hidden">
+        <span className="hsc-whitespace-nowrap hsc-text-[10px] hsc-uppercase hsc-tracking-[0.12em] hsc-text-cream/50">
+          Comparable sales
+        </span>
+        <span className="hsc-flex hsc-items-baseline hsc-gap-1.5">
+          {items.map((c, i) => (
+            <span key={`${c.address}-${i}`} className="hsc-flex hsc-items-baseline hsc-gap-1.5">
+              {i > 0 && <span className="hsc-text-cream/25">·</span>}
+              <span
+                className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-tabular-nums hsc-text-cream/90"
+                title={comparableDetail(c)}
+              >
+                {c.soldPrice}
+              </span>
+            </span>
+          ))}
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** "12 Elm Street · Jan 2026 · 0.2 miles" — the parts that exist, in order.
+ *  A missing month drops out rather than printing an empty separator. */
+function comparableDetail(c: ExtensionComparable): string {
+  return [c.address, c.soldDate, c.distance].filter(Boolean).join(" · ");
 }
 
 function Brand() {
