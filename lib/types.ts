@@ -44,7 +44,10 @@ export type ExtensionComparable = {
 };
 
 export type ExtensionSummary = {
-  reportId: string;
+  /** From 0.5.0 (contract §2): the stored analyses.id, or null when the
+   *  server couldn't store it. Before §2 is live it is a per-response random
+   *  id that nothing can look up. */
+  reportId: string | null;
   reportUrl: string;
   verdict: {
     gap: number;
@@ -95,7 +98,8 @@ export type LocalExpert = {
  *  correctly on today's response and lights each part up as the server sends
  *  it. */
 export type PanelFields = {
-  /** "facts" means no figure, no range, no offer. */
+  /** "range": the range is the answer, no single figure. "facts": no
+   *  figure, no range, no offer (contract §9). */
   claimLevel: "full" | "range" | "facts";
   /** The report's own verdict sentence. */
   headline: string;
@@ -184,6 +188,8 @@ export type PanelStateMessage = { type: "PANEL_STATE"; tabId: number };
  *  address and asking price even when the analysis fails. */
 export type PanelListing = {
   listingId: string;
+  /** The listing URL as the page has it, sent with a save. */
+  url: string;
   address: string;
   price: number;
 };
@@ -195,3 +201,113 @@ export type PanelState =
 
 /** Panel → service worker: the broker line was seen (half in view, 1s). */
 export type ShownMessage = { type: "SHOWN"; token: string };
+
+// ─── 0.5.0: account, save, compare (docs/SERVER-CONTRACT.md §3–§7) ────
+
+/** What the panel may know about sign-in. Never the token: that stays in
+ *  the service worker (BUILD-SPEC E4.6). */
+export type AuthState = {
+  signedIn: boolean;
+  email: string | null;
+  /** A token was held and has run out, or the server refused it. */
+  ended: boolean;
+};
+
+export type SignInResult =
+  | { ok: true; auth: AuthState }
+  | { ok: false; reason: "cancelled" | "failed" | "offline" | "off" };
+
+export type SaveStatus =
+  | "saved"
+  | "already"
+  | "queued"
+  | "sign_in_again"
+  | "rate_limited"
+  | "failed"
+  | "off"
+  | "cancelled";
+
+export type SaveResult = { status: SaveStatus; myUrl?: string; auth: AuthState };
+
+/** A home the panel analysed, kept locally for compare (E6). */
+export type CheckedHome = {
+  listingId: string;
+  reportId: string;
+  listingUrl: string;
+  address: string;
+  checkedAt: number;
+};
+
+export type CompareCandidate = {
+  listingId: string;
+  reportId: string;
+  address: string;
+  /** Newest first by this. */
+  at: number;
+};
+
+/** Contract §6, one row per home, every string formatted by the server. */
+export type CompareRow = {
+  reportId: string;
+  reportUrl: string;
+  listingUrl: string;
+  address: string;
+  asking: string;
+  figure: string | null;
+  claimLevel: "full" | "range" | "facts" | "none";
+  gapWords: string;
+  offer: string | null;
+  perM2: string | null;
+  epcBand: string | null;
+  daysListed: number | null;
+  sales: number;
+  thumbUrl: string | null;
+};
+
+export type CompareResult =
+  | {
+      ok: true;
+      rows: CompareRow[];
+      missing: string[];
+      summary: string | null;
+      fullUrl: string | null;
+    }
+  | { ok: false; reason: "sign_in" | "rate_limited" | "failed" | "offline" | "off" };
+
+// ─── 0.6.0: Alan in the panel (contract §8) ──────────────────────────
+
+export type AlanTurn = { role: "user" | "alan"; text: string };
+
+export type AlanLink = { label: string; url: string };
+
+export type AlanReply =
+  | { ok: true; messageId: string; kind: string; text: string; links: AlanLink[] }
+  | {
+      ok: false;
+      /** Buyer-facing: the server's own Alan copy, or ours for no connection. */
+      text: string;
+      /** Alan is off for this conversation: close the input. */
+      closed: boolean;
+      /** Worth a Try again button. */
+      retry: boolean;
+    };
+
+// ─── Messages, panel → service worker ────────────────────────────────
+
+export type AccountMessage =
+  | { type: "AUTH_STATE" }
+  | { type: "SIGN_IN" }
+  | { type: "SIGN_OUT" }
+  | { type: "SAVE"; listingId: string; listingUrl: string; reportId: string }
+  | { type: "SAVED_STATE"; listingId: string }
+  | { type: "COMPARE_CANDIDATES" }
+  | { type: "COMPARE"; reportIds: string[] }
+  | {
+      type: "ALAN_ASK";
+      reportId: string;
+      question: string;
+      history: AlanTurn[];
+      conversationId: string;
+    };
+
+export type SavedState = "saved" | "queued" | "none";

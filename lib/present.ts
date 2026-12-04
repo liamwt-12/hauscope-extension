@@ -23,17 +23,27 @@ export function verdictSentence(s: ExtensionSummary): string {
   return s.headline || s.verdict.headline || VERDICT_WORDS[s.verdict.label];
 }
 
-/** At claim level "facts" there is no figure, range or offer. Today's server
- *  never sends facts level as a 200 (it declines with a 422 instead), so this
- *  only bites once S1 is on, and then it must. */
+/** One figure is shown only at claim level "full" (or with no claim level,
+ *  today's server). At "range" the range is the answer and no single figure
+ *  is printed (FR-94); at "facts" there is neither (contract §9). */
 export function hasFigure(s: ExtensionSummary): boolean {
-  return s.claimLevel !== "facts" && s.verdict.fairValue > 0;
+  return (s.claimLevel === undefined || s.claimLevel === "full") && s.verdict.fairValue > 0;
 }
 
-/** Never at or above asking. The server already guarantees it; this makes
- *  sure a cached or future response can't break it either. */
+/** Claim level "range", with the range to show. */
+export function isRangeAnswer(s: ExtensionSummary): boolean {
+  return s.claimLevel === "range" && !!s.range && s.range.high >= s.range.low && s.range.low > 0;
+}
+
+/** Anything the sales support: a figure or a range. */
+export function hasAnswer(s: ExtensionSummary): boolean {
+  return hasFigure(s) || isRangeAnswer(s);
+}
+
+/** Never at or above asking, never at "facts". The server already guarantees
+ *  it; this makes sure a cached or future response can't break it either. */
 export function offerToShow(s: ExtensionSummary): string | null {
-  if (!hasFigure(s)) return null;
+  if (!hasAnswer(s)) return null;
   if (!s.suggestedOfferFormatted || !(s.suggestedOffer > 0)) return null;
   if (s.suggestedOffer >= s.verdict.askingPrice) return null;
   return s.suggestedOfferFormatted;
@@ -43,7 +53,15 @@ export function offerToShow(s: ExtensionSummary): string | null {
  *  price is well above the evidence: the server's guidance is to show its
  *  headline and the sales there, not the gap. */
 export function gapWords(s: ExtensionSummary): string | null {
-  if (!hasFigure(s) || s.verdict.wellAboveEvidence) return null;
+  if (s.verdict.wellAboveEvidence) return null;
+  if (isRangeAnswer(s)) {
+    const { low, high } = s.range!;
+    const asking = s.verdict.askingPrice;
+    if (asking > high) return `${money(asking - high)} above the range`;
+    if (asking < low) return `${money(low - asking)} below the range`;
+    return "Within the range";
+  }
+  if (!hasFigure(s)) return null;
   const gap = s.verdict.askingPrice - s.verdict.fairValue;
   if (gap === 0) return "The same as the figure";
   return `${money(Math.abs(gap))} ${gap > 0 ? "above" : "below"} the figure`;
@@ -86,7 +104,7 @@ export function alanChips(s: ExtensionSummary): string[] {
   const fromServer = (s.chips ?? []).filter((c) => typeof c === "string" && c.trim());
   if (fromServer.length > 0) return fromServer.slice(0, 3);
   // Without a figure, "What should I offer?" has nothing to stand on.
-  return hasFigure(s)
+  return hasAnswer(s)
     ? [...DEFAULT_CHIPS]
     : DEFAULT_CHIPS.filter((c) => c !== "What should I offer?");
 }

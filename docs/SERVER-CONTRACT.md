@@ -46,7 +46,7 @@
 | Header | On | Value |
 |---|---|---|
 | `x-hauscope-extension-key` | every route except `GET /api/extension/thumb` (an `<img>` can't send headers) | the build-time key, checked against `EXTENSION_API_KEY` as `/api/extension/analyse` does today: missing → 401, wrong → 403 |
-| `x-hauscope-extension-version` | every call, from 0.5.0 | the build's version, e.g. `0.5.0`. 0.4.0 and older send nothing |
+| `x-hauscope-extension-version` | every call from 0.5.0, except `GET /api/extension/thumb` and the `/my/extension-link` page (an `<img>` and a sign-in window can't send headers) | the build's version, e.g. `0.5.0`. 0.4.0 and older send nothing |
 | `Authorization: Bearer <token>` | where marked | the token from §3, sent only by the service worker |
 | `Content-Type: application/json` | every POST | |
 
@@ -347,7 +347,7 @@ The person's saved homes, so they count towards compare.
 
 ## 7. `GET /api/extension/thumb?reportId=<id>` (P1, switch `extension.thumb_enabled`)
 
-**No headers:** it's loaded by an `<img>`.
+**No headers at all** (no key, no version): it's loaded by an `<img>`.
 
 **Steps:**
 1. Load the analysis (§2.3) and take its latitude and longitude.

@@ -1,6 +1,6 @@
 {
   "name": "hauscope-extension",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Hauscope browser extension — what the real sales nearby say a Rightmove home is worth, in a side panel.",
@@ -12,7 +12,10 @@
     "zip": "wxt zip",
     "compile": "tsc --noEmit",
     "postinstall": "wxt prepare",
-    "test:e2e": "node tests/e2e/run.mjs"
+    "test:e2e": "for r in 0.4.0 0.5.0 0.6.0; do E2E_RELEASE=$r node tests/e2e/run.mjs || exit 1; done",
+    "zip:0.4.0": "HSC_RELEASE=0.4.0 wxt zip",
+    "zip:0.5.0": "HSC_RELEASE=0.5.0 wxt zip",
+    "zip:0.6.0": "HSC_RELEASE=0.6.0 wxt zip"
   },
   "dependencies": {
     "react": "^18.3.1",

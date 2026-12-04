@@ -26,13 +26,22 @@ function flatten(root) {
   return cells;
 }
 
+/** Made-up homes (none is a real address). The default is the sample
+ *  report's own home. id → [address, price, outcode, incode, beds, type,
+ *  listingUpdateReason] */
 export const HOMES = {
-  // id: [address, price, outcode, incode, beds, type, listingUpdateReason]
   default: ["Example Road, Anytown", 315000, "AN1", "2EX", 3, "Semi-Detached", "Added on 13/11/2026"],
+  100000007: ["9 Demo Gardens, Anytown", 349950, "AN1", "4DG", 3, "Semi-Detached", "Added on 02/11/2026"],
+  100000011: ["12 Specimen Street, Anytown", 349950, "AN2", "1SS", 3, "Terraced", "Added on 20/11/2026"],
+  100000014: ["5 Placeholder Lane, Anytown", 299000, "AN3", "5PL", 2, "Terraced", "Added on 28/10/2026"],
 };
 
+export function homeFor(id) {
+  return HOMES[id] ?? HOMES.default;
+}
+
 export function listingPage(id, opts = {}) {
-  const [address, price, outcode, incode, beds, type, reason] = opts.home ?? HOMES.default;
+  const [address, price, outcode, incode, beds, type, reason] = opts.home ?? homeFor(id);
   const model = flatten({
     propertyData: {
       id: String(id),
@@ -76,7 +85,7 @@ export function listingPage(id, opts = {}) {
     document.getElementById('next').addEventListener('click', function (e) {
       e.preventDefault();
       history.pushState({}, '', '/properties/${nextId}');
-      document.getElementById('addr').textContent = '7 Sample Way, Anytown';
+      document.getElementById('addr').textContent = '12 Specimen Street, Anytown';
       document.querySelector('.price span').textContent = '£349,950';
     });
   </script>` : ""}
@@ -189,6 +198,23 @@ export const SCENARIOS = {
   },
   100000010: { label: "offline", drop: true },
   100000011: { label: "spa-second", status: 200, body: (u) => summary(u, { asking: 349950 }) },
+  100000014: {
+    label: "range-level",
+    status: 200,
+    body: (u) =>
+      summary(u, {
+        asking: 299000,
+        fair: 290000,
+        offer: 285000,
+        extra: {
+          claimLevel: "range",
+          headline: "In line with what the sales nearby support",
+          range: { low: 270000, high: 310000, lowFormatted: "£270,000", highFormatted: "£310,000" },
+          alanOpening: "I've read this listing and 4 sales nearby. Ask me anything about it.",
+          chips: ["Is the asking price fair?", "What should I offer?", "What would a survey cost?"],
+        },
+      }),
+  },
   100000012: {
     label: "well-above",
     status: 200,

@@ -6,7 +6,9 @@ import type { ExtensionSummary } from "./types";
  *  keeps the panel snappy when the user toggles between tabs. */
 
 const TTL_MS = 24 * 60 * 60 * 1000;
-const KEY_PREFIX = "hsc:listing:";
+// v2 from 0.5.0: answers cached by older builds carry a reportId nothing can
+// look up (contract §2), so they are not reused.
+const KEY_PREFIX = "hsc:listing:v2:";
 
 type Entry = {
   storedAt: number;

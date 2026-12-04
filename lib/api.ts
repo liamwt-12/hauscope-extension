@@ -1,7 +1,26 @@
-import type { AnalyseRequest, Declined, ExtensionSummary } from "./types";
+import { ACCOUNT, RELEASE } from "./release";
+import type {
+  AlanTurn,
+  AnalyseRequest,
+  CompareRow,
+  Declined,
+  ExtensionSummary,
+} from "./types";
 
-const API_BASE = (import.meta.env.VITE_API_BASE ?? "https://hauscope.com").replace(/\/$/, "");
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? "https://hauscope.com").replace(/\/$/, "");
 const API_KEY = import.meta.env.VITE_EXTENSION_API_KEY ?? "";
+
+/** The headers every call carries (contract §1). The version header starts
+ *  with 0.5.0, so the server can tell 0.4.0 apart and keep answering it
+ *  exactly as before. */
+function baseHeaders(token?: string | null): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    "x-hauscope-extension-key": API_KEY,
+    ...(ACCOUNT ? { "x-hauscope-extension-version": RELEASE } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
 
 /** A non-2xx from the analyse endpoint, carrying enough for the panel to say
  *  something true about what happened.
@@ -50,10 +69,7 @@ export async function analyseListing(req: AnalyseRequest): Promise<ExtensionSumm
   }
   const resp = await fetch(`${API_BASE}/api/extension/analyse`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-hauscope-extension-key": API_KEY,
-    },
+    headers: baseHeaders(),
     body: JSON.stringify(req),
   });
   if (!resp.ok) {
@@ -103,10 +119,95 @@ export async function postShown(token: string): Promise<void> {
   if (!API_KEY) return;
   await fetch(`${API_BASE}/api/extension/shown`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-hauscope-extension-key": API_KEY,
-    },
+    headers: baseHeaders(),
     body: JSON.stringify({ token }),
   }).catch(() => {});
 }
+
+// ─── 0.5.0 / 0.6.0 routes (docs/SERVER-CONTRACT.md) ──────────────────
+
+/** A completed HTTP exchange. `offline` is thrown instead when fetch itself
+ *  rejects, so callers can tell "the server said no" from "no answer". */
+export type ApiAnswer<T> = { status: number; body: T | null; code: string | null; error: string | null };
+
+export class OfflineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OfflineError";
+  }
+}
+
+async function call<T>(
+  method: "GET" | "POST",
+  path: string,
+  opts: { body?: unknown; token?: string | null } = {},
+): Promise<ApiAnswer<T>> {
+  let resp: Response;
+  try {
+    resp = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: baseHeaders(opts.token),
+      ...(method === "POST" ? { body: JSON.stringify(opts.body ?? {}) } : {}),
+    });
+  } catch (err) {
+    throw new OfflineError(err instanceof Error ? err.message : "fetch failed");
+  }
+  const raw = await resp.text().catch(() => "");
+  let json: unknown = null;
+  try {
+    json = raw ? JSON.parse(raw) : null;
+  } catch {
+    json = null;
+  }
+  const rec = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
+  return {
+    status: resp.status,
+    body: resp.ok ? (json as T) : null,
+    code: typeof rec.code === "string" ? rec.code : null,
+    error: typeof rec.error === "string" ? rec.error : null,
+  };
+}
+
+/** §3.3 */
+export const exchangeCode = (code: string, verifier: string) =>
+  call<{ token: string; email: string; expiresAt: string }>("POST", "/api/extension/auth/exchange", {
+    body: { code, verifier },
+  });
+
+/** §3.6 */
+export const serverSignOut = (token: string | null) =>
+  call<null>("POST", "/api/extension/auth/sign-out", { body: {}, token });
+
+/** §4 */
+export const saveReport = (token: string, listingUrl: string, reportId: string) =>
+  call<{ ok: true; alreadySaved: boolean; myUrl: string }>("POST", "/api/extension/save", {
+    body: { listingUrl, reportId },
+    token,
+  });
+
+/** §5 */
+export const savedHomes = (token: string) =>
+  call<{ homes: Array<{ reportId: string; listingUrl: string; address: string; savedAt: string }> }>(
+    "GET",
+    "/api/extension/homes",
+    { token },
+  );
+
+/** §6 */
+export const compareReports = (token: string, reportIds: string[]) =>
+  call<{ rows: CompareRow[]; missing: string[]; summary: string | null; fullUrl: string | null }>(
+    "POST",
+    "/api/extension/compare",
+    { body: { reportIds }, token },
+  );
+
+/** §8 */
+export const askAlan = (
+  token: string | null,
+  body: { reportId: string; question: string; history: AlanTurn[]; conversationId: string; visitorId: string },
+) =>
+  call<{ messageId: string; kind: string; text: string; links?: Array<{ label: string; url: string }> }>(
+    "POST",
+    "/api/extension/alan",
+    { body, token },
+  );

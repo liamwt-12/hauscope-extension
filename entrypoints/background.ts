@@ -8,7 +8,11 @@ import {
 import { cacheGet, cacheSet } from "../lib/cache";
 import { getRightmoveListingId } from "../lib/extractors/rightmove";
 import { TOOLBAR_DOT } from "../lib/flags";
+import { ACCOUNT } from "../lib/release";
+import { recordChecked } from "../lib/account";
+import { flushPendingSaves, handleAccountMessage } from "../lib/account-handlers";
 import type {
+  AccountMessage,
   AnalyseErrorKind,
   AnalyseMessage,
   AnalyseRequest,
@@ -104,10 +108,25 @@ export default defineBackground(() => {
         void analyse((message as AnalyseMessage).payload).then(sendResponse);
         return true;
       default:
+        if (ACCOUNT && ACCOUNT_TYPES.has(message?.type ?? "")) {
+          void handleAccountMessage(message as AccountMessage).then(sendResponse);
+          return true;
+        }
         return false;
     }
   });
 });
+
+const ACCOUNT_TYPES = new Set([
+  "AUTH_STATE",
+  "SIGN_IN",
+  "SIGN_OUT",
+  "SAVE",
+  "SAVED_STATE",
+  "COMPARE_CANDIDATES",
+  "COMPARE",
+  "ALAN_ASK",
+]);
 
 /** The path carries the tab id so a panel always knows whose listing it is
  *  showing, without needing the `tabs` permission to ask. */
@@ -173,10 +192,26 @@ async function panelState(tabId: number): Promise<PanelState> {
   }
   const listing = {
     listingId: extracted.listingId,
+    url: extracted.url,
     address: extracted.address,
     price: extracted.price,
   };
-  return { listing, result: await analyse(extracted) };
+  const result = await analyse(extracted);
+  if (ACCOUNT) {
+    // Saves made offline go now that a panel is open (E5: no timers).
+    void flushPendingSaves();
+    // Kept locally for "Compare these homes" (E6): only homes the person
+    // opened the panel on, and only with a report we can look up.
+    if (result.ok === true && result.data.reportId) {
+      await recordChecked({
+        listingId: extracted.listingId,
+        reportId: result.data.reportId,
+        listingUrl: extracted.url,
+        address: extracted.address,
+      }).catch(() => {});
+    }
+  }
+  return { listing, result };
 }
 
 /** One request per listing at a time: a panel reopened, or a second panel in

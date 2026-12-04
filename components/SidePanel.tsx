@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PrimaryLink, Row, SecondaryButton, SecondaryLink, send } from "./ui";
+import { AccountLine, CompareEntry, CompareView, SaveButton } from "./Account";
+import { AlanChat } from "./AlanChat";
+import { ACCOUNT, ALAN_IN_PANEL } from "../lib/release";
 import {
   alanChips,
   alanLine,
@@ -7,7 +11,9 @@ import {
   declineRetry,
   FAILURE_COPY,
   gapWords,
+  hasAnswer,
   hasFigure,
+  isRangeAnswer,
   money,
   NO_RECEIVER_COPY,
   offerToShow,
@@ -17,6 +23,7 @@ import {
 } from "../lib/present";
 import type {
   AnalyseFailure,
+  AuthState,
   Declined,
   ExtensionComparable,
   ExtensionSummary,
@@ -51,10 +58,24 @@ export function SidePanel() {
   const [tabId, setTabId] = useState<number | null>(null);
   const [view, setView] = useState<View>({ phase: "loading" });
   const [stillReading, setStillReading] = useState(false);
+  const [screen, setScreen] = useState<"home" | "compare">("home");
+  const [auth, setAuth] = useState<AuthState | null>(null);
   const request = useRef(0);
+
+  // 0.5.0+: who is signed in, asked of the service worker (which alone holds
+  // the token), on open and whenever the panel comes back into view.
+  useEffect(() => {
+    if (!ACCOUNT) return;
+    const refresh = () => void send<AuthState>({ type: "AUTH_STATE" }).then((a) => a && setAuth(a));
+    refresh();
+    const onVisible = () => document.visibilityState === "visible" && refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
 
   const load = useCallback(async (id: number) => {
     const mine = ++request.current;
+    setScreen("home");
     setView({ phase: "loading" });
     setStillReading(false);
     const timer = window.setTimeout(() => {
@@ -128,17 +149,28 @@ export function SidePanel() {
         stillReading={stillReading}
       />
       <main className="hsc-flex-1 hsc-px-5 hsc-pb-6">
-        {view.phase === "summary" && <Summary data={view.data} listing={view.listing} />}
-        {view.phase === "declined" && (
+        {ACCOUNT && screen === "compare" && (
+          <CompareView auth={auth} onAuth={setAuth} onBack={() => setScreen("home")} />
+        )}
+        {screen === "home" && view.phase === "summary" && (
+          <Summary
+            data={view.data}
+            listing={view.listing}
+            auth={auth}
+            onAuth={setAuth}
+            onCompare={() => setScreen("compare")}
+          />
+        )}
+        {screen === "home" && view.phase === "declined" && (
           <DeclinedView declined={view.declined} listing={view.listing} onRetry={retry} />
         )}
-        {view.phase === "failed" && (
+        {screen === "home" && view.phase === "failed" && (
           <FailedView failure={view.failure} listing={view.listing} onRetry={retry} />
         )}
         {view.phase === "no-listing" && <NoListing />}
         {view.phase === "loading" && <LoadingBody />}
       </main>
-      <Footer />
+      <Footer auth={auth} onAuth={setAuth} />
     </div>
   );
 }
@@ -190,9 +222,25 @@ function useFocusOnMount<T extends HTMLElement>() {
   return ref;
 }
 
-function Summary({ data, listing }: { data: ExtensionSummary; listing: PanelListing | null }) {
+function Summary({
+  data,
+  listing,
+  auth,
+  onAuth,
+  onCompare,
+}: {
+  data: ExtensionSummary;
+  listing: PanelListing | null;
+  auth: AuthState | null;
+  onAuth: (a: AuthState) => void;
+  onCompare: () => void;
+}) {
   const h1 = useFocusOnMount<HTMLHeadingElement>();
   const figure = hasFigure(data);
+  const rangeAnswer = isRangeAnswer(data);
+  // Save, compare and Alan's answers all need a report the server can look
+  // up (contract §2). Without one the panel is 0.4.0's.
+  const reportId = data.reportId && listing ? data.reportId : null;
   const offer = offerToShow(data);
   const gap = gapWords(data);
   const days = daysListed(data);
@@ -219,6 +267,14 @@ function Summary({ data, listing }: { data: ExtensionSummary; listing: PanelList
               <RangeBand range={data.range} asking={asking} figure={data.verdict.fairValue} />
             )}
           </div>
+        ) : rangeAnswer ? (
+          <div className="hs-rise hs-rise-2 hsc-mt-5">
+            <p className="hsc-text-[15px] hsc-text-ink-2">What the sales support</p>
+            <p className="hs-num hsc-mt-1 hsc-text-[34px] hsc-leading-[1.1] hsc-text-ink">
+              {data.range!.lowFormatted} to {data.range!.highFormatted}
+            </p>
+            <RangeBand range={data.range!} asking={asking} figure={null} />
+          </div>
         ) : (
           <p className="hs-rise hs-rise-2 hsc-mt-4 hsc-text-[17px] hsc-text-ink-2">
             We don't put a figure on this home. The full report lists the sales we looked at.
@@ -242,7 +298,9 @@ function Summary({ data, listing }: { data: ExtensionSummary; listing: PanelList
           )}
         </dl>
 
-        {figure && <p className="hsc-mt-3 hsc-text-[13px] hsc-leading-[1.45] hsc-text-ink-3">{sourceLine(data)}</p>}
+        {hasAnswer(data) && (
+          <p className="hsc-mt-3 hsc-text-[13px] hsc-leading-[1.45] hsc-text-ink-3">{sourceLine(data)}</p>
+        )}
       </section>
 
       <Sales items={data.comparables} />
@@ -251,23 +309,22 @@ function Summary({ data, listing }: { data: ExtensionSummary; listing: PanelList
         <p className="hsc-mt-5 hsc-border-t hsc-border-line hsc-pt-4 hsc-text-[15px] hsc-text-ink-2">{days}</p>
       )}
 
-      <Alan data={data} />
+      {ALAN_IN_PANEL && reportId ? <AlanChat data={data} reportId={reportId} /> : <Alan data={data} />}
 
-      <div className="hsc-mt-6">
-        <PrimaryLink href={data.reportUrl}>See the full report</PrimaryLink>
-      </div>
+      {ACCOUNT && reportId && listing ? (
+        <div className="hsc-mt-6 hsc-flex hsc-flex-col hsc-gap-3">
+          <SaveButton listing={listing} reportId={reportId} auth={auth} onAuth={onAuth} />
+          <SecondaryLink href={data.reportUrl}>See the full report</SecondaryLink>
+          <CompareEntry refreshKey={`${listing.listingId}:${auth?.signedIn ?? false}`} onOpen={onCompare} onAuth={onAuth} />
+        </div>
+      ) : (
+        <div className="hsc-mt-6">
+          <PrimaryLink href={data.reportUrl}>See the full report</PrimaryLink>
+        </div>
+      )}
 
       {data.localExpert && <Broker expert={data.localExpert} />}
     </>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="hsc-flex hsc-items-baseline hsc-justify-between hsc-gap-4 hsc-border-t hsc-border-line hsc-py-3">
-      <dt className="hsc-text-[15px] hsc-text-ink-2">{label}</dt>
-      <dd className="hsc-m-0 hsc-text-right">{children}</dd>
-    </div>
   );
 }
 
@@ -281,15 +338,17 @@ function RangeBand({
 }: {
   range: NonNullable<ExtensionSummary["range"]>;
   asking: number;
-  figure: number;
+  /** The figure's tick, or null at claim level "range" (no single figure). */
+  figure: number | null;
 }) {
-  const g = rangeGeometry(range.low, range.high, asking > 0 ? asking : figure, figure);
+  const anchor = figure ?? (range.low + range.high) / 2;
+  const g = rangeGeometry(range.low, range.high, asking > 0 ? asking : anchor, anchor);
   const label =
     `Likely range ${range.lowFormatted} to ${range.highFormatted}` +
     (asking > 0 ? `. Asking price ${money(asking)}.` : ".");
   return (
     <div className="hsc-mt-4" role="img" aria-label={label}>
-      <p className="hsc-text-[15px] hsc-text-ink-2" aria-hidden="true">
+      <p className={`hsc-text-[15px] hsc-text-ink-2 ${figure === null ? "hsc-sr-only" : ""}`} aria-hidden="true">
         Likely range{" "}
         <span className="hs-num hsc-text-ink">
           {range.lowFormatted} to {range.highFormatted}
@@ -301,10 +360,12 @@ function RangeBand({
           className="hsc-absolute hsc-top-[7px] hsc-h-[10px] hsc-rounded-full hsc-bg-band"
           style={{ left: `${g.bandLeft}%`, width: `${g.bandRight - g.bandLeft}%` }}
         />
-        <div
-          className="hsc-absolute hsc-top-[3px] hsc-h-[18px] hsc-w-[2px] hsc-bg-forest-700"
-          style={{ left: `calc(${g.figure}% - 1px)` }}
-        />
+        {figure !== null && (
+          <div
+            className="hsc-absolute hsc-top-[3px] hsc-h-[18px] hsc-w-[2px] hsc-bg-forest-700"
+            style={{ left: `calc(${g.figure}% - 1px)` }}
+          />
+        )}
         {asking > 0 && (
           <div
             className="hsc-absolute hsc-top-[6px] hsc-h-3 hsc-w-3 hsc-rounded-full hsc-border-2 hsc-border-paper hsc-bg-asking"
@@ -541,39 +602,13 @@ function LoadingBody() {
   );
 }
 
-// ─── Controls ─────────────────────────────────────────────────────────
-
-function PrimaryLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="hsc-flex hsc-h-[52px] hsc-w-full hsc-items-center hsc-justify-center hsc-rounded-[12px] hsc-bg-forest-800 hsc-text-[17px] hsc-font-semibold hsc-text-on-dark hsc-no-underline hover:hsc-bg-forest-700"
-    >
-      {children}
-    </a>
-  );
-}
-
-function SecondaryButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="hsc-flex hsc-h-[52px] hsc-w-full hsc-items-center hsc-justify-center hsc-rounded-[12px] hsc-border-2 hsc-border-forest-800 hsc-bg-transparent hsc-text-[17px] hsc-font-semibold hsc-text-forest-800 hover:hsc-bg-sunk"
-    >
-      {children}
-    </button>
-  );
-}
-
-function Footer() {
+function Footer({ auth, onAuth }: { auth: AuthState | null; onAuth: (a: AuthState) => void }) {
   return (
     <footer className="hsc-border-t hsc-border-line hsc-px-5 hsc-py-4">
       <p className="hsc-text-[13px] hsc-leading-[1.45] hsc-text-ink-3">
         Hauscope reads only the listing you're looking at.
       </p>
+      {ACCOUNT && <AccountLine auth={auth} onAuth={onAuth} />}
     </footer>
   );
 }
