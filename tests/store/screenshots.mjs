@@ -1,38 +1,44 @@
-// Chrome Web Store screenshots (1280×800), BUILD-SPEC E9.
+// Chrome Web Store screenshots (1280×800), BUILD-SPEC E9, for one release.
 //
-//   npm run test:e2e && node tests/store/screenshots.mjs <outDir>
+//   STORE_RELEASE=0.5.0 node tests/store/screenshots.mjs <outDir>
 //
-// The real panel, from the e2e test build, rendering Hauscope's own sample
-// home (lib/report/sample-report.ts in the main repo: made up, and labelled
-// as a sample in every image), beside a neutral listing page that is not
-// Rightmove's look. The two are composed into one frame.
+// The real panel of that release, built here against the contract stand-in
+// (tests/e2e/standin.mjs) on its own port, beside a neutral listing page that
+// is not Rightmove's look. The homes are made up (the default is Hauscope's
+// own sample report), and every image says so.
 
 import { chromium } from "playwright";
-import http from "node:http";
+import { execSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listingPage, SCENARIOS } from "../e2e/fixtures.mjs";
+import { listingPage } from "../e2e/fixtures.mjs";
+import { createStandin } from "../e2e/standin.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const EXT = join(ROOT, ".output", "e2e", "chrome-mv3");
-const OUT = process.argv[2] ?? join(ROOT, "tests", "store", ".shots");
+const RELEASE = process.env.STORE_RELEASE ?? "0.4.0";
+const ACCOUNT = RELEASE >= "0.5.0";
+const ALAN = RELEASE >= "0.6.0";
+const PORT = 47331;
+const KEY = "store-shots-key";
+const EXT = join(ROOT, ".output", `store-${RELEASE}`, "chrome-mv3");
+const OUT = process.argv[2] ?? join(ROOT, "tests", "store", ".shots", RELEASE);
 mkdirSync(OUT, { recursive: true });
-const PORT = 47321;
 
-const server = http.createServer((req, res) => {
-  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, x-hauscope-extension-key" };
-  if (req.method === "OPTIONS") return res.writeHead(204, cors).end();
-  let raw = "";
-  req.on("data", (c) => (raw += c));
-  req.on("end", () => {
-    const body = JSON.parse(raw || "{}");
-    const sc = SCENARIOS[100000001];
-    res.writeHead(200, { ...cors, "Content-Type": "application/json" }).end(JSON.stringify(sc.body(body.url)));
-  });
+execSync("npx wxt build", {
+  cwd: ROOT,
+  stdio: ["ignore", "ignore", "inherit"],
+  env: {
+    ...process.env,
+    HSC_RELEASE: RELEASE,
+    WXT_OUT_DIR: join(ROOT, ".output", `store-${RELEASE}`),
+    VITE_API_BASE: `http://127.0.0.1:${PORT}`,
+    VITE_EXTENSION_API_KEY: KEY,
+  },
 });
-await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+
+const S = await createStandin({ port: PORT, key: KEY, expectVersion: ACCOUNT ? RELEASE : null }).listen();
 
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "hsc-store-")), {
   channel: "chromium",
@@ -40,54 +46,74 @@ const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "h
   deviceScaleFactor: 2,
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
-await ctx.route(/rightmove\.co\.uk/, (route) =>
-  route.fulfill({ status: 200, contentType: "text/html", body: listingPage("100000001") }),
-);
+await ctx.route(/rightmove\.co\.uk/, (route) => {
+  const id = new URL(route.request().url()).pathname.match(/\/properties\/(\d+)/)?.[1] ?? "100000001";
+  return route.fulfill({ status: 200, contentType: "text/html", body: listingPage(id) });
+});
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent("serviceworker");
 const extId = new URL(sw.url()).host;
+S.allowedRedirects.add(`https://${extId}.chromiumapp.org/cb`);
 
-// Frame geometry.
+// A neutral picture for the thumbnail route (no real home's photo exists).
+{
+  const p = await ctx.newPage();
+  await p.setViewportSize({ width: 320, height: 200 });
+  await p.setContent('<body style="margin:0;background:linear-gradient(160deg,#dfe3dc,#c9cfc6)"></body>');
+  S.thumbJpeg = await p.screenshot({ type: "jpeg", quality: 85 });
+  await p.close();
+}
+
 const W = 1280, H = 800, CAP = 112, BAR = 44, PANEL = 400;
 const BODY_H = H - CAP - BAR;
 
-const listing = await ctx.newPage();
-await listing.setViewportSize({ width: W - PANEL - 1, height: BODY_H });
-await listing.goto("https://www.rightmove.co.uk/properties/100000001");
-await listing.waitForTimeout(500);
 const ext = await ctx.newPage();
 await ext.goto(`chrome-extension://${extId}/welcome.html`);
-const listingTab = await ext.evaluate(async () => (await chrome.tabs.query({ url: "*://*.rightmove.co.uk/*" }))[0].id);
+const tabOf = (url) => ext.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, url);
 
-const panel = await ctx.newPage();
-await panel.setViewportSize({ width: PANEL, height: BODY_H });
-await panel.goto(`chrome-extension://${extId}/sidepanel.html?tabId=${listingTab}`);
-await panel.waitForFunction(() => !document.querySelector('[role="status"]'));
-await panel.evaluate(() => document.activeElement?.blur());
-await panel.waitForTimeout(1500);
-
-const pageShot = (await listing.screenshot()).toString("base64");
-
-async function panelAt(selector) {
-  await panel.evaluate((sel) => {
-    if (!sel) return window.scrollTo(0, 0);
-    const el = document.querySelector(sel);
-    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 24);
-  }, selector);
-  await panel.waitForTimeout(200);
-  return (await panel.screenshot()).toString("base64");
+async function open(id) {
+  const listing = await ctx.newPage();
+  await listing.setViewportSize({ width: W - PANEL - 1, height: BODY_H });
+  const url = `https://www.rightmove.co.uk/properties/${id}`;
+  await listing.goto(url);
+  await listing.waitForTimeout(400);
+  const panel = await ctx.newPage();
+  await panel.setViewportSize({ width: PANEL, height: BODY_H });
+  await panel.goto(`chrome-extension://${extId}/sidepanel.html?tabId=${await tabOf(url)}`);
+  await panel.waitForFunction(() => !document.querySelector('header [role="status"]'));
+  await panel.waitForTimeout(1500);
+  await panel.evaluate(() => document.activeElement?.blur());
+  return { listing, panel };
 }
 
-const shots = [
-  { file: "1-what-the-sales-say.png", caption: "What the sales say, beside the listing", at: null },
-  { file: "2-three-real-sales.png", caption: "Three real sales, from HM Land Registry", at: "#hs-sales" },
-  { file: "3-alan-has-read-it.png", caption: "Alan has already read it", at: 'section[aria-label="Alan"]' },
-];
+const main = await open("100000001");
+const pageShot = (await main.listing.screenshot()).toString("base64");
+const P = main.panel;
+
+async function panelAt(selector, offset = 24) {
+  await P.evaluate(([sel, off]) => {
+    if (!sel) return window.scrollTo(0, 0);
+    const el = document.querySelector(sel);
+    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - off);
+  }, [selector, offset]);
+  await P.waitForTimeout(300);
+  await P.evaluate(() => document.activeElement?.blur());
+  return (await P.screenshot()).toString("base64");
+}
+
+async function signIn(selector) {
+  const win = ctx.waitForEvent("page");
+  await P.click(selector);
+  const w = await win;
+  await w.waitForLoadState();
+  if (await w.$("#send")) await w.click("#send");
+  await w.waitForSelector("#link");
+  await w.click("#link");
+}
 
 const frame = await ctx.newPage();
 await frame.setViewportSize({ width: W, height: H });
-for (const s of shots) {
-  const panelShot = await panelAt(s.at);
+async function compose(file, caption, panelShot, note = "Shown with a sample home") {
   const html = `<!doctype html><html><head><style>
     @font-face{font-family:Newsreader;font-weight:500;src:url("file://${ROOT}/public/fonts/newsreader-500.woff2")}
     @font-face{font-family:"DM Sans";font-weight:400;src:url("file://${ROOT}/public/fonts/dm-sans-400.woff2")}
@@ -103,7 +129,7 @@ for (const s of shots) {
     .body img{display:block;height:${BODY_H}px}
     .sep{width:1px;background:#d6d9dd}
   </style></head><body>
-    <div class="cap"><h1>${s.caption}</h1><p>Shown with a sample home</p></div>
+    <div class="cap"><h1>${caption}</h1><p>${note}</p></div>
     <div class="win"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url"></span></div>
       <div class="body"><img src="data:image/png;base64,${pageShot}" style="width:${W - PANEL - 1}px"><div class="sep"></div><img src="data:image/png;base64,${panelShot}" style="width:${PANEL}px"></div>
     </div></body></html>`;
@@ -111,9 +137,48 @@ for (const s of shots) {
   writeFileSync(tmp, html);
   await frame.goto(`file://${tmp}`);
   await frame.evaluate(() => document.fonts.ready);
-  await frame.screenshot({ path: join(OUT, s.file), scale: "css" });
-  console.log(join(OUT, s.file));
+  await frame.screenshot({ path: join(OUT, file), scale: "css" });
+  console.log(join(OUT, file));
+}
+
+await compose("1-what-the-sales-say.png", "What the sales say, beside the listing", await panelAt(null));
+await compose("2-three-real-sales.png", "Three real sales, from HM Land Registry", await panelAt("#hs-sales"));
+
+if (ALAN) {
+  await P.click('[aria-label="Ask Alan"] button:has-text("Is the asking price fair?")');
+  await P.waitForFunction(() => document.querySelectorAll('[role="log"] > div').length >= 1);
+  await P.waitForTimeout(400);
+  await compose("3-alan-answers-here.png", "Alan has already read it, and answers here", await panelAt('section[aria-label="Alan"]', 16));
+} else {
+  await compose("3-alan-has-read-it.png", "Alan has already read it", await panelAt('section[aria-label="Alan"]'));
+}
+
+if (ACCOUNT) {
+  await signIn("button:has-text('Save to My Hauscope')");
+  await P.waitForFunction(() => document.body.innerText.includes("Saved to My Hauscope ✓"));
+  await P.waitForTimeout(400);
+  // Mark the confirmation so the shot can frame it with what's above.
+  await P.evaluate(() => {
+    const el = [...document.querySelectorAll('[role="status"]')].find((e) => e.textContent.includes("Saved to My Hauscope"));
+    if (el) el.id = "hs-saved-shot";
+  });
+  await compose("4-save-in-one-tap.png", "Save it to My Hauscope in one tap", await panelAt("#hs-saved-shot", 420));
+
+  // Three more made-up homes looked at, then compare four.
+  for (const id of ["100000011", "100000014", "100000007"]) {
+    const o = await open(id);
+    await o.panel.close();
+    await o.listing.close();
+  }
+  await P.reload();
+  await P.waitForSelector("button:has-text('Compare these homes')");
+  await P.click("button:has-text('Compare these homes')");
+  await P.waitForSelector("button:has-text('Compare 4 homes')");
+  await P.click("button:has-text('Compare 4 homes')");
+  await P.waitForSelector("main ul li img");
+  await P.waitForTimeout(800);
+  await compose("5-compare-the-homes.png", "Compare the homes you've looked at", await panelAt("#hs-compare", 72), "Shown with sample homes");
 }
 
 await ctx.close();
-server.close();
+await S.close();

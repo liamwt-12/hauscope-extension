@@ -381,7 +381,9 @@ export function createStandin({ port = 47321, key = "e2e-test-key", expectVersio
       if (q.includes("rest")) return json(res, 503, { error: "Alan is having a rest. The report works as normal.", code: "alan_off" });
       if (q.includes("glitch")) return json(res, 502, { error: "That didn't work. Try again in a moment.", code: "server" });
       const n = body.history.filter((t) => t.role === "user").length + 1;
-      const text = q.includes("offer")
+      const text = q.includes("fair")
+        ? "The asking price is £315,000. Similar homes nearby support about £335,000, so it's below what the sales suggest.\n\nThe six sales behind that figure sold between £289,000 and £361,000. The full report shows each one, with its size and date."
+        : q.includes("offer")
         ? "The sales nearby support about £335,000, and the asking price is £315,000, so you're already below what similar homes fetched.\n\nAn opening offer a little under asking is reasonable. Ask the agent how long it's been on and whether there's a chain."
         : `That's question ${n} in this conversation. The six sales behind the figure sold between £289,000 and £361,000.\n\nThe full report shows each one, with its size and date.`;
       setTimeout(() => {

@@ -46,7 +46,7 @@ if (!process.env.E2E_SKIP_BUILD) {
 
 const S = await createStandin({ port: PORT, key: KEY, expectVersion: ACCOUNT ? RELEASE : null }).listen();
 process.on("uncaughtException", (e) => {
-  console.log("CRASH:", e.message.split("\n")[0], "\nStand-in's last requests:", JSON.stringify(S.log.slice(-12)), "\nViolations:", JSON.stringify(S.violations));
+  console.log("CRASH:", e.message.split("\n")[0], "at", (e.stack ?? "").split("\n").find((l) => l.includes("run.mjs")) ?? "?", "\nStand-in's last requests:", JSON.stringify(S.log.slice(-12)), "\nViolations:", JSON.stringify(S.violations));
   process.exit(1);
 });
 
@@ -86,14 +86,20 @@ if (!sw) sw = await context.waitForEvent("serviceworker");
 const extId = new URL(sw.url()).host;
 S.allowedRedirects.add(`https://${extId}.chromiumapp.org/cb`);
 
-let welcome;
-for (let i = 0; i < 40 && !welcome; i++) {
-  welcome = context.pages().find((p) => p.url().includes(`${extId}/welcome.html`));
-  if (!welcome) await new Promise((r) => setTimeout(r, 250));
+// Ask Chrome itself whether the install opened the welcome tab: Playwright
+// can miss a tab that opened before it attached.
+let welcomeTabs = 0;
+for (let i = 0; i < 40 && !welcomeTabs; i++) {
+  // clients.matchAll sees the extension's own pages (tabs.query hides their
+  // URLs without the `tabs` permission, which we don't ask for).
+  welcomeTabs = await sw.evaluate(async () =>
+    (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((c) => c.url.endsWith("/welcome.html")).length,
+  ).catch(() => 0);
+  if (!welcomeTabs) await new Promise((r) => setTimeout(r, 250));
 }
-check("Welcome page opens on install (bundled, no server page needed)", !!welcome);
-const ext = welcome ?? (await context.newPage());
-if (!welcome) await ext.goto(`chrome-extension://${extId}/welcome.html`);
+check("Welcome page opens on install (bundled, no server page needed)", welcomeTabs === 1, String(welcomeTabs));
+const ext = context.pages().find((p) => p.url().includes(`${extId}/welcome.html`)) ?? (await context.newPage());
+if (!ext.url().includes("welcome.html")) await ext.goto(`chrome-extension://${extId}/welcome.html`);
 await ext.screenshot({ path: join(SHOTS, "welcome.png"), fullPage: true });
 
 // A real thumbnail for the stand-in: a soft neutral JPEG made here.
@@ -501,8 +507,12 @@ if (ACCOUNT) {
   await shot(P, "21-offline-queued.png");
   S.offline.delete("/api/extension/save");
   await P.reload(); // the panel opening again flushes the queue (no timers)
-  await P.waitForTimeout(1500);
-  check("Queued save goes when the panel next opens", ((await storage("hsc:pending-saves"))["hsc:pending-saves"] ?? []).length === 0 && savedCount() === 3, String(savedCount()));
+  let flushed = false;
+  for (let i = 0; i < 40 && !flushed; i++) {
+    flushed = ((await storage("hsc:pending-saves"))["hsc:pending-saves"] ?? []).length === 0 && savedCount() === 3;
+    if (!flushed) await P.waitForTimeout(250);
+  }
+  check("Queued save goes when the panel next opens", flushed, String(savedCount()));
   await P.reload();
   await waitText(P, "In your homes ✓", "…and the panel then says 'In your homes ✓'");
 
