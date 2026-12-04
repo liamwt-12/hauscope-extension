@@ -90,12 +90,14 @@ const main = await open("100000001");
 const pageShot = (await main.listing.screenshot()).toString("base64");
 const P = main.panel;
 
-async function panelAt(selector, offset = 24) {
-  await P.evaluate(([sel, off]) => {
+/** Scroll the panel so `selector` sits `offset` px from the top, or, with
+ *  fromBottom, so its bottom sits `offset` px above the bottom edge. */
+async function panelAt(selector, offset = 24, fromBottom = false) {
+  await P.evaluate(([sel, off, bottom]) => {
     if (!sel) return window.scrollTo(0, 0);
-    const el = document.querySelector(sel);
-    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - off);
-  }, [selector, offset]);
+    const r = document.querySelector(sel).getBoundingClientRect();
+    window.scrollTo(0, bottom ? r.bottom + window.scrollY - window.innerHeight + off : r.top + window.scrollY - off);
+  }, [selector, offset, fromBottom]);
   await P.waitForTimeout(300);
   await P.evaluate(() => document.activeElement?.blur());
   return (await P.screenshot()).toString("base64");
@@ -162,7 +164,7 @@ if (ACCOUNT) {
     const el = [...document.querySelectorAll('[role="status"]')].find((e) => e.textContent.includes("Saved to My Hauscope"));
     if (el) el.id = "hs-saved-shot";
   });
-  await compose("4-save-in-one-tap.png", "Save it to My Hauscope in one tap", await panelAt("#hs-saved-shot", 420));
+  await compose("4-save-in-one-tap.png", "Save it to My Hauscope in one tap", await panelAt("#hs-saved-shot", 170, true));
 
   // Three more made-up homes looked at, then compare four.
   for (const id of ["100000011", "100000014", "100000007"]) {
@@ -177,7 +179,7 @@ if (ACCOUNT) {
   await P.click("button:has-text('Compare 4 homes')");
   await P.waitForSelector("main ul li img");
   await P.waitForTimeout(800);
-  await compose("5-compare-the-homes.png", "Compare the homes you've looked at", await panelAt("#hs-compare", 72), "Shown with sample homes");
+  await compose("5-compare-the-homes.png", "Compare the homes you've looked at", await panelAt("#hs-compare", 56), "Shown with sample homes");
 }
 
 await ctx.close();
