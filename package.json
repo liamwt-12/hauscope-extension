@@ -1,9 +1,9 @@
 {
   "name": "hauscope-extension",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Hauscope browser extension \u2014 analyse Rightmove listings against real comparable sales.",
+  "description": "Hauscope browser extension — what the real sales nearby say a Rightmove home is worth, in a side panel.",
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
@@ -11,7 +11,8 @@
     "build:firefox": "wxt build -b firefox",
     "zip": "wxt zip",
     "compile": "tsc --noEmit",
-    "postinstall": "wxt prepare"
+    "postinstall": "wxt prepare",
+    "test:e2e": "node tests/e2e/run.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -23,6 +24,7 @@
     "@types/react-dom": "^18.3.1",
     "@wxt-dev/module-react": "^1.1.3",
     "autoprefixer": "^10.4.20",
+    "playwright": "^1.59.1",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
     "typescript": "^5.7.2",

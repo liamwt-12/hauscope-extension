@@ -1,48 +1,46 @@
 import type { UserManifest } from "wxt";
+import { BAR_ENABLED } from "./lib/flags";
 
 /**
- * MV3 manifest fragment merged into wxt.config.ts. Name + version are
- * derived from package.json by WXT; we only define what's specific to
- * the runtime surface.
+ * MV3 manifest fragment merged into wxt.config.ts. Version comes from
+ * package.json; side_panel.default_path comes from entrypoints/sidepanel.
  *
- * Permissions:
- *   storage — back the 24h cache.local TTL store (lib/cache.ts).
+ * Permissions, and why each is the narrowest that works (BUILD-SPEC E1):
+ *   storage   — the 24-hour answer cache (lib/cache.ts).
+ *   sidePanel — the panel itself.
+ *   `identity` arrives with sign-in (0.5.0), not before: a permission the
+ *   build doesn't use is one the store review rightly questions.
  *
- * host_permissions covers two origins:
- *   rightmove.co.uk — the content script attaches here.
- *   hauscope.com    — the background service worker fetches our API
- *     here. MV3 SW fetches ARE subject to CORS unless the target
- *     origin is declared in host_permissions, so without this entry
- *     the /api/extension/analyse call fails with "Failed to fetch".
- *     Declaring it makes the SW fetch privileged for that origin and
- *     skips the CORS check, the same way an MV2 background page
- *     would have behaved.
+ * host_permissions:
+ *   rightmove.co.uk — the content script reads the listing on screen, and the
+ *     service worker may see a Rightmove tab's URL to enable the panel there
+ *     and nowhere else. No `tabs`, no `<all_urls>`: other sites' URLs are
+ *     never visible to us.
+ *   hauscope.com — the service worker and panel fetch our API. Declaring it
+ *     makes those fetches privileged, so the server needs no CORS headers.
  *
- * web_accessible_resources exposes the self-hosted woff2 files to the
- * Rightmove origin. The content script declares @font-face inside its
- * shadow root with chrome.runtime.getURL("fonts/…"); the font fetch is
- * initiated by the Rightmove document, so the files must be listed here
- * (matched to that origin) or the load is blocked.
+ * No popup: the action opens the panel on a listing, and the welcome page
+ * anywhere else (entrypoints/background.ts).
+ *
+ * web_accessible_resources is empty unless the retired top bar is built back
+ * in: with BAR_ENABLED off nothing of ours loads into Rightmove's page, fonts
+ * included.
  */
 export const manifestConfig: UserManifest = {
   name: "Hauscope",
   description:
-    "See how each Rightmove listing compares to real local sales — directly on the page.",
-  permissions: ["storage"],
-  host_permissions: [
-    "*://*.rightmove.co.uk/*",
-    "https://hauscope.com/*",
-    "https://*.hauscope.com/*",
-  ],
-  web_accessible_resources: [
-    {
-      resources: ["fonts/*.woff2"],
-      matches: ["*://*.rightmove.co.uk/*"],
-    },
-  ],
+    "Open any Rightmove listing and see what the real sales nearby say it's worth, in a panel beside the page.",
+  permissions: ["storage", "sidePanel"],
+  host_permissions: ["*://*.rightmove.co.uk/*", "https://hauscope.com/*"],
+  ...(BAR_ENABLED
+    ? {
+        web_accessible_resources: [
+          { resources: ["fonts/*.woff2"], matches: ["*://*.rightmove.co.uk/*"] },
+        ],
+      }
+    : {}),
   action: {
     default_title: "Hauscope",
-    default_popup: "popup.html",
   },
   icons: {
     16: "icons/icon-16.png",

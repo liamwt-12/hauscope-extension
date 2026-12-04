@@ -1,9 +1,14 @@
-import { defineContentScript } from "wxt/sandbox";
+/**
+ * THE RETIRED TOP BAR (0.2.0–0.3.0), kept behind BAR_ENABLED for one release
+ * after the side panel ships, then deleted (BUILD-SPEC E0, order of work 6).
+ * Nothing here runs, or is even bundled, while the flag is false.
+ */
+import type { ContentScriptContext } from "wxt/client";
 import { createRoot, type Root } from "react-dom/client";
 import { createElement } from "react";
-import { Panel } from "../../components/Panel";
-import { getRightmoveListingId } from "../../lib/extractors/rightmove";
-import { getDismissed } from "../../lib/cache";
+import { Panel } from "./Panel";
+import { getRightmoveListingId } from "../extractors/rightmove";
+import { getDismissed } from "../cache";
 // Tailwind compiled CSS imported as a string at build time. `?inline`
 // tells Vite to inline the asset; the result is the same CSS bundle
 // WXT would otherwise auto-inject, but as a literal we can drop into
@@ -38,8 +43,8 @@ const FONT_FACES: ReadonlyArray<{ family: string; weight: number; file: string }
   { family: "DM Sans", weight: 400, file: "dm-sans-400.woff2" },
   { family: "DM Sans", weight: 500, file: "dm-sans-500.woff2" },
   { family: "DM Sans", weight: 600, file: "dm-sans-600.woff2" },
-  { family: "Cormorant Garamond", weight: 500, file: "cormorant-garamond-500.woff2" },
-  { family: "Cormorant Garamond", weight: 600, file: "cormorant-garamond-600.woff2" },
+  { family: "Newsreader", weight: 400, file: "newsreader-400.woff2" },
+  { family: "Newsreader", weight: 500, file: "newsreader-500.woff2" },
 ];
 
 function fontFaceCss(): string {
@@ -70,15 +75,8 @@ function fontFaceCss(): string {
  *  own; we push the page down with a body margin-top managed here (not
  *  in React) so its lifecycle is tied to mount/unmount and the
  *  collapsed state. */
-export default defineContentScript({
-  matches: ["*://*.rightmove.co.uk/*"],
-  runAt: "document_idle",
-  // We manage the shadow root ourselves, so opt out of WXT's auto
-  // CSS-into-manifest behaviour. The `?inline` import above pulls the
-  // Tailwind bundle in as a string for the manual style injection.
-  cssInjectionMode: "manual",
-
-  main(ctx) {
+export function startBar(ctx: ContentScriptContext): void {
+  {
     // Re-injection guard. A previous instance already owns the bar —
     // bail out before we touch the DOM or instantiate a second root.
     const w = window as unknown as Record<string, unknown>;
@@ -141,8 +139,8 @@ export default defineContentScript({
       mount = null;
       delete w[SINGLETON_FLAG];
     });
-  },
-});
+  }
+}
 
 // ─── Mount helpers ──────────────────────────────────────────────────
 
@@ -159,7 +157,7 @@ function createPanelMount(listingId: string, initialCollapsed: boolean): PanelMo
 
   const shadow = host.attachShadow({ mode: "open" });
 
-  // Self-hosted @font-face — injected first so Cormorant Garamond +
+  // Self-hosted @font-face — injected first so Newsreader +
   // DM Sans are registered before Tailwind's font-family utilities use
   // them. No Google Fonts CDN dependency.
   const fontStyle = document.createElement("style");

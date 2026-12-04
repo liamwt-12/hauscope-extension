@@ -1,0 +1,52 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Self-hosted, never a CDN (design guide §3; Chrome's no-remote-code rule).
+   Extension pages load their own files, so root-absolute URLs resolve to
+   chrome-extension://<id>/fonts/… without web_accessible_resources. */
+@font-face { font-family: "DM Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url("/fonts/dm-sans-400.woff2") format("woff2"); }
+@font-face { font-family: "DM Sans"; font-weight: 500; font-style: normal; font-display: swap; src: url("/fonts/dm-sans-500.woff2") format("woff2"); }
+@font-face { font-family: "DM Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url("/fonts/dm-sans-600.woff2") format("woff2"); }
+@font-face { font-family: "DM Sans"; font-weight: 700; font-style: normal; font-display: swap; src: url("/fonts/dm-sans-700.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader"; font-weight: 400; font-style: normal; font-display: swap; src: url("/fonts/newsreader-400.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader"; font-weight: 500; font-style: normal; font-display: swap; src: url("/fonts/newsreader-500.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader"; font-weight: 400; font-style: italic; font-display: swap; src: url("/fonts/newsreader-400-italic.woff2") format("woff2"); }
+
+html, body { margin: 0; background: #f5f4f0; color: #17201b; }
+body {
+  font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+  font-size: 17px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Every number: Newsreader, lining; tabular where figures stack. */
+.hs-num { font-family: "Newsreader", Georgia, serif; font-variant-numeric: lining-nums tabular-nums; }
+
+/* The wordmark: the only capitals on screen. */
+.hs-wordmark { font: 700 13px/1 "DM Sans", system-ui, sans-serif; letter-spacing: 0.2em; color: #b6e3c6; }
+
+/* Focus: 2px forest-700 ring, visible for keyboard users (E12 test 14). On
+   forest-950 the ring is mint so it can be seen. */
+:focus-visible { outline: 2px solid #2c4a3e; outline-offset: 2px; border-radius: 4px; }
+.hs-dark :focus-visible { outline-color: #b6e3c6; }
+h1:focus, h1:focus-visible { outline: none; }
+
+/* Motion: opacity and transform only, fail-visible keyframes (from .001 so a
+   stalled animation still leaves the content there), off for Reduce Motion. */
+@keyframes hs-rise { from { opacity: .001; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.hs-rise { animation: hs-rise .56s cubic-bezier(.2,.7,.2,1) both; }
+.hs-rise-2 { animation-delay: .08s; }
+.hs-rise-3 { animation-delay: .16s; }
+.hs-rise-4 { animation-delay: .24s; }
+
+@keyframes hs-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+.hs-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; background: #b6e3c6; animation: hs-dot 1.2s ease-in-out infinite; }
+.hs-dot:nth-child(2) { animation-delay: .15s; }
+.hs-dot:nth-child(3) { animation-delay: .3s; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .hs-dot { opacity: 1; }
+}

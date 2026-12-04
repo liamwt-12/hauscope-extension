@@ -1,4 +1,4 @@
-import type { AnalyseRequest, ExtensionSummary } from "./types";
+import type { AnalyseRequest, Declined, ExtensionSummary } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "https://hauscope.com").replace(/\/$/, "");
 const API_KEY = import.meta.env.VITE_EXTENSION_API_KEY ?? "";
@@ -13,12 +13,21 @@ const API_KEY = import.meta.env.VITE_EXTENSION_API_KEY ?? "";
 export class AnalyseApiError extends Error {
   readonly status: number;
   readonly category: string | null;
+  /** Set when the body was an "evidence_unavailable" decline: the server's
+   *  own buyer-facing headline, sentence and report link. */
+  readonly declined: Declined | null;
 
-  constructor(message: string, status: number, category: string | null) {
+  constructor(
+    message: string,
+    status: number,
+    category: string | null,
+    declined: Declined | null = null,
+  ) {
     super(message);
     this.name = "AnalyseApiError";
     this.status = status;
     this.category = category;
+    this.declined = declined;
   }
 }
 
@@ -53,11 +62,24 @@ export async function analyseListing(req: AnalyseRequest): Promise<ExtensionSumm
     // falls back to the raw text so the log still says something.
     let message = "";
     let category: string | null = null;
+    let declined: Declined | null = null;
     const raw = await resp.text().catch(() => "");
     try {
-      const body = JSON.parse(raw) as { error?: unknown; category?: unknown };
+      const body = JSON.parse(raw) as Record<string, unknown>;
       if (typeof body.error === "string") message = body.error;
       if (typeof body.category === "string") category = body.category;
+      // A decline is the server reading the listing and choosing, in words it
+      // wrote for buyers, not to put a figure on it (no-number, too few
+      // sales, the sales unreadable just now). 0.3.0 flattened all of these
+      // into "Couldn't analyse this listing yet"; the panel prints them.
+      if (category === "evidence_unavailable" && message) {
+        declined = {
+          detail: str(body.categoryDetail),
+          headline: str(body.headline),
+          message,
+          reportUrl: str(body.reportUrl),
+        };
+      }
     } catch {
       message = raw.slice(0, 200);
     }
@@ -65,7 +87,26 @@ export async function analyseListing(req: AnalyseRequest): Promise<ExtensionSumm
       message || `API ${resp.status}`,
       resp.status,
       category,
+      declined,
     );
   }
   return (await resp.json()) as ExtensionSummary;
+}
+
+function str(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v : null;
+}
+
+/** Tell the server the broker line was really seen (POST /api/extension/shown).
+ *  Fire and forget: a failure counts nothing, which is the honest default. */
+export async function postShown(token: string): Promise<void> {
+  if (!API_KEY) return;
+  await fetch(`${API_BASE}/api/extension/shown`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-hauscope-extension-key": API_KEY,
+    },
+    body: JSON.stringify({ token }),
+  }).catch(() => {});
 }

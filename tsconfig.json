@@ -6,7 +6,12 @@
     "moduleResolution": "Bundler",
     "skipLibCheck": true,
     "paths": {
-      "@/*": ["./*"]
+      "@/*": [
+        "./*"
+      ],
+      "hauscope-bar": [
+        "./lib/bar/mount.ts"
+      ]
     }
   },
   "include": [

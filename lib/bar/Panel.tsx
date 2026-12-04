@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { extractRightmoveListing } from "../lib/extractors/rightmove";
-import { setDismissed } from "../lib/cache";
+import { extractRightmoveListing } from "../extractors/rightmove";
+import { setDismissed } from "../cache";
 import type {
   AnalyseErrorKind,
   AnalyseMessage,
   AnalyseResponse,
   ExtensionComparable,
   ExtensionSummary,
-} from "../lib/types";
+} from "../types";
 
 type Phase = "loading" | "success" | "error";
 
@@ -50,21 +50,21 @@ type PanelProps = {
   onCollapsedChange: (collapsed: boolean) => void;
 };
 
-// Verdict tone on the dark bar. Forest (#2c4a3e) would vanish against
-// ink, so positive uses mint; amber and muted both read cleanly on dark.
+// Verdicts are words, never colours (FR-86): every label prints in the same
+// on-dark cream, and only the copy changes.
 const VERDICT_TONE: Record<
   ExtensionSummary["verdict"]["label"],
   { color: string; copy: string }
 > = {
-  "significant-above": { color: "#c8963e", copy: "above evidence" },
-  "marginal-above": { color: "#c8963e", copy: "above evidence" },
-  "in-range": { color: "#9a9a8e", copy: "in line" },
-  "marginal-below": { color: "#b6e3c6", copy: "below evidence" },
-  "significant-below": { color: "#b6e3c6", copy: "below evidence" },
+  "significant-above": { color: "#f5f4f0", copy: "above evidence" },
+  "marginal-above": { color: "#f5f4f0", copy: "above evidence" },
+  "in-range": { color: "#f5f4f0", copy: "in line" },
+  "marginal-below": { color: "#f5f4f0", copy: "below evidence" },
+  "significant-below": { color: "#f5f4f0", copy: "below evidence" },
 };
 
 const BAR =
-  "hsc-fixed hsc-top-0 hsc-left-0 hsc-right-0 hsc-z-[999999] hsc-flex hsc-h-14 hsc-items-center hsc-gap-4 hsc-border-b hsc-border-cream/10 hsc-bg-ink hsc-px-4 hsc-font-sans hsc-text-cream max-[699px]:hsc-h-10 max-[699px]:hsc-gap-3 max-[699px]:hsc-px-3";
+  "hsc-fixed hsc-top-0 hsc-left-0 hsc-right-0 hsc-z-[999999] hsc-flex hsc-h-14 hsc-items-center hsc-gap-4 hsc-border-b hsc-border-on-dark/10 hsc-bg-forest-950 hsc-px-4 hsc-font-sans hsc-text-on-dark max-[699px]:hsc-h-10 max-[699px]:hsc-gap-3 max-[699px]:hsc-px-3";
 
 /** Top-level bar rendered inside the content-script shadow DOM. Owns
  *  the lifecycle for one listing — re-mounted by the content script
@@ -97,9 +97,13 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
           | AnalyseResponse
           | undefined;
         if (cancelled) return;
-        if (response?.ok) {
+        if (response?.ok === true) {
           setData(response.data);
           setPhase("success");
+        } else if (response?.ok === "declined") {
+          // The bar predates declines; it says what 0.3.0 said.
+          setFailure({ kind: "unavailable", error: response.declined.message });
+          setPhase("error");
         } else {
           // No response at all means nothing was listening — the service
           // worker is gone or the extension was reloaded under us.
@@ -140,7 +144,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
         type="button"
         onClick={() => updateCollapsed(false)}
         aria-label="Show Hauscope"
-        className="hsc-fixed hsc-top-0 hsc-right-0 hsc-z-[999999] hsc-flex hsc-h-9 hsc-w-9 hsc-items-center hsc-justify-center hsc-rounded-bl-lg hsc-bg-ink hsc-text-cream hsc-shadow-lg hover:hsc-bg-ink/90"
+        className="hsc-fixed hsc-top-0 hsc-right-0 hsc-z-[999999] hsc-flex hsc-h-9 hsc-w-9 hsc-items-center hsc-justify-center hsc-rounded-bl-lg hsc-bg-forest-950 hsc-text-on-dark hsc-shadow-lg hover:hsc-bg-forest-950/90"
       >
         <HMark className="hsc-h-4 hsc-w-4" />
       </button>
@@ -152,8 +156,8 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
     return (
       <div className={`${BAR} hsc-relative`}>
         <div className="hsc-flex hsc-w-full hsc-items-center hsc-justify-center hsc-gap-2 hsc-animate-pulse">
-          <HMark className="hsc-h-4 hsc-w-4 hsc-text-cream" />
-          <span className="hsc-text-[11px] hsc-font-medium hsc-uppercase hsc-tracking-[0.18em] hsc-text-cream/80">
+          <HMark className="hsc-h-4 hsc-w-4 hsc-text-on-dark" />
+          <span className="hsc-text-[11px] hsc-font-medium hsc-text-on-dark/80">
             Hauscope · Analysing…
           </span>
         </div>
@@ -161,7 +165,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
           className="hsc-absolute hsc-bottom-0 hsc-inset-x-0 hsc-h-[2px] hsc-animate-shimmer"
           style={{
             backgroundImage:
-              "linear-gradient(90deg, transparent 0%, #b6e3c6 50%, transparent 100%)",
+              "linear-gradient(90deg, transparent 0%, rgba(182,227,198,.9) 50%, transparent 100%)",
             backgroundSize: "200% 100%",
           }}
         />
@@ -186,7 +190,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
         <Brand />
         <Divider />
         <span
-          className="hsc-min-w-0 hsc-truncate hsc-text-[11px] hsc-uppercase hsc-tracking-[0.12em] hsc-text-cream/70"
+          className="hsc-min-w-0 hsc-truncate hsc-text-[11px] hsc-text-on-dark/70"
           title={text}
         >
           {text}
@@ -204,7 +208,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
           type="button"
           onClick={() => updateCollapsed(true)}
           aria-label="Dismiss"
-          className="hsc-ml-auto hsc-flex hsc-h-6 hsc-w-6 hsc-items-center hsc-justify-center hsc-rounded-full hsc-text-cream/60 hover:hsc-bg-cream/10 hover:hsc-text-cream"
+          className="hsc-ml-auto hsc-flex hsc-h-6 hsc-w-6 hsc-items-center hsc-justify-center hsc-rounded-full hsc-text-on-dark/60 hover:hsc-bg-on-dark/10 hover:hsc-text-on-dark"
         >
           ×
         </button>
@@ -226,7 +230,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
         >
           {data.verdict.gapFormatted}
         </span>
-        <span className="hsc-text-[10px] hsc-uppercase hsc-tracking-[0.12em] hsc-text-cream/60 max-[699px]:hsc-hidden">
+        <span className="hsc-text-[10px] hsc-text-on-dark/60 max-[699px]:hsc-hidden">
           {tone.copy}
         </span>
       </div>
@@ -234,12 +238,12 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
       <Comparables items={data.comparables} />
 
       <Divider className="max-[1199px]:hsc-hidden" />
-      <span className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-text-cream max-[1199px]:hsc-hidden">
+      <span className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-text-on-dark max-[1199px]:hsc-hidden">
         Offer {data.suggestedOfferFormatted}
       </span>
 
       <Divider className="max-[1199px]:hsc-hidden" />
-      <span className="hsc-whitespace-nowrap hsc-text-[11px] hsc-text-cream/50 max-[1199px]:hsc-hidden">
+      <span className="hsc-whitespace-nowrap hsc-text-[11px] hsc-text-on-dark/50 max-[1199px]:hsc-hidden">
         {statsLine(data)}
       </span>
 
@@ -248,7 +252,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
           href={data.reportUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="hsc-whitespace-nowrap hsc-rounded-full hsc-bg-forest hsc-px-3 hsc-py-1 hsc-text-[11px] hsc-font-medium hsc-text-cream hover:hsc-bg-forest/90"
+          className="hsc-whitespace-nowrap hsc-rounded-full hsc-bg-forest-800 hsc-px-3 hsc-py-1 hsc-text-[11px] hsc-font-medium hsc-text-on-dark hover:hsc-bg-forest-800/90"
         >
           See full report →
         </a>
@@ -256,7 +260,7 @@ export function Panel({ listingId, initialCollapsed, onCollapsedChange }: PanelP
           type="button"
           onClick={() => updateCollapsed(true)}
           aria-label="Dismiss"
-          className="hsc-flex hsc-h-6 hsc-w-6 hsc-items-center hsc-justify-center hsc-rounded-full hsc-text-cream/60 hover:hsc-bg-cream/10 hover:hsc-text-cream"
+          className="hsc-flex hsc-h-6 hsc-w-6 hsc-items-center hsc-justify-center hsc-rounded-full hsc-text-on-dark/60 hover:hsc-bg-on-dark/10 hover:hsc-text-on-dark"
         >
           ×
         </button>
@@ -303,15 +307,15 @@ function Comparables({ items }: { items?: ExtensionComparable[] }) {
     <>
       <Divider className="max-[899px]:hsc-hidden" />
       <div className="hsc-flex hsc-items-baseline hsc-gap-2 max-[899px]:hsc-hidden">
-        <span className="hsc-whitespace-nowrap hsc-text-[10px] hsc-uppercase hsc-tracking-[0.12em] hsc-text-cream/50">
+        <span className="hsc-whitespace-nowrap hsc-text-[10px] hsc-text-on-dark/50">
           Comparable sales
         </span>
         <span className="hsc-flex hsc-items-baseline hsc-gap-1.5">
           {items.map((c, i) => (
             <span key={`${c.address}-${i}`} className="hsc-flex hsc-items-baseline hsc-gap-1.5">
-              {i > 0 && <span className="hsc-text-cream/25">·</span>}
+              {i > 0 && <span className="hsc-text-on-dark/25">·</span>}
               <span
-                className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-tabular-nums hsc-text-cream/90"
+                className="hsc-whitespace-nowrap hsc-text-[13px] hsc-font-medium hsc-tabular-nums hsc-text-on-dark/90"
                 title={comparableDetail(c)}
               >
                 {c.soldPrice}
@@ -333,8 +337,8 @@ function comparableDetail(c: ExtensionComparable): string {
 function Brand() {
   return (
     <div className="hsc-flex hsc-items-center hsc-gap-2">
-      <HMark className="hsc-h-4 hsc-w-4 hsc-text-cream" />
-      <span className="hsc-text-[11px] hsc-font-semibold hsc-uppercase hsc-tracking-[0.18em] hsc-text-cream max-[699px]:hsc-hidden">
+      <HMark className="hsc-h-4 hsc-w-4 hsc-text-on-dark" />
+      <span className="hsc-text-[11px] hsc-font-semibold hsc-text-on-dark max-[699px]:hsc-hidden">
         Hauscope
       </span>
     </div>
@@ -344,7 +348,7 @@ function Brand() {
 function Divider({ className }: { className?: string }) {
   return (
     <div
-      className={`hsc-h-6 hsc-w-px hsc-bg-cream/15 max-[699px]:hsc-h-5 ${className ?? ""}`}
+      className={`hsc-h-6 hsc-w-px hsc-bg-on-dark/15 max-[699px]:hsc-h-5 ${className ?? ""}`}
     />
   );
 }
