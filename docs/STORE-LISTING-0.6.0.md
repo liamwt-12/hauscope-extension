@@ -97,5 +97,5 @@ Tick "cautious" items unless Liam rules otherwise. Under-declaring is a common r
 `tests/store/screenshots.mjs` with `STORE_RELEASE=0.6.0` makes them (commit 84d6854 framed the save and compare shots). Not re-run in this session.
 
 ## 5. Small things noticed
-- The bundled welcome page links to `hauscope.com/privacy`, not `/extension-privacy`. Both exist; worth deciding which one it should point to.
+- Done (Liam, 14 Dec 2026): the bundled welcome page's privacy link now goes to `hauscope.com/extension-privacy`.
 - The live store page (en-GB) showed "No ratings", while the 4 Dec notes said 145 users and 4.7 stars. Worth checking on the dashboard; it may only be how the region's page displays.

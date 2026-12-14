@@ -44,7 +44,7 @@ export function Welcome() {
             Rightmove's page, read your browsing or other sites, or collect price histories.
           </p>
           <a
-            href="https://hauscope.com/privacy"
+            href="https://hauscope.com/extension-privacy"
             target="_blank"
             rel="noopener noreferrer"
             className="hsc-mt-4 hsc-inline-block hsc-text-[17px] hsc-font-semibold hsc-text-forest-800 hsc-underline hsc-underline-offset-2"
